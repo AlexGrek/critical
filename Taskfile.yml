@@ -28,6 +28,14 @@ vars:
   HELM_NS: critical-dev
   HELM_CHART: helm/critical
   HELM_VALUES: helm/values-dev.yaml
+  # Image tag helm:deploy pins api + frontend to. Empty = chart default
+  # (appVersion). `task ship` sets it to the current commit.
+  IMAGE_TAG: ''
+  HELM_TIMEOUT: 5m
+
+  # `task ship` builds for the cluster only: every node is amd64, and an arm64
+  # Rust build under QEMU would dominate the release time.
+  SHIP_PLATFORMS: linux/amd64
 
   # CLI cross-compilation — RUST_TARGET:ARCH:OS
   CLI_BIN: cr1t
@@ -414,7 +422,9 @@ tasks:
       - |
         helm upgrade --install {{.HELM_RELEASE}} {{.HELM_CHART}} \
           --namespace {{.HELM_NS}} --create-namespace \
-          -f {{.HELM_VALUES}}
+          -f {{.HELM_VALUES}}{{if .IMAGE_TAG}} \
+          --set api.image.tag={{.IMAGE_TAG}} \
+          --set frontend.image.tag={{.IMAGE_TAG}}{{end}}
 
   helm:status:
     desc: Show Helm release status
@@ -430,6 +440,65 @@ tasks:
     desc: Render Helm manifests locally without deploying
     dir: '{{.DIST_DIR}}'
     cmd: helm template {{.HELM_RELEASE}} {{.HELM_CHART}} -f {{.HELM_VALUES}}
+
+  # ── Ship (build + push + deploy) ──────────────────────────────────────────────
+
+  ship:
+    desc: Push commit-tagged images and deploy them to {{.HELM_NS}} (prints start/finish times)
+    silent: true
+    cmds:
+      # One shell so the start time survives the whole pipeline; the summary
+      # prints on failure too, and the exit status is passed through.
+      # ship:run is deliberately not `internal` (that blocks calling it directly).
+      - |
+        start_s=$(date +%s); started="$(date)"
+        status=0; {{.TASK_EXE}} ship:run || status=$?
+        d=$(( $(date +%s) - start_s ))
+        echo ""
+        if [ "$status" -eq 0 ]; then
+          echo "✓ Ship complete"
+          echo "  Commit:    {{.GIT_COMMIT}}"
+          echo "  Images:    {{.API_IMAGE}}:{{.GIT_COMMIT}}, {{.FRONT_IMAGE}}:{{.GIT_COMMIT}} ({{.SHIP_PLATFORMS}})"
+          echo "  Release:   {{.HELM_RELEASE}} in namespace {{.HELM_NS}}"
+          echo "  Rollback:  helm rollback {{.HELM_RELEASE}} -n {{.HELM_NS}}"
+        else
+          echo "✗ Ship failed (exit $status)"
+        fi
+        echo "Started at  $started"
+        echo "Finished at $(date)"
+        printf 'Elapsed     %dm %02ds\n' $((d / 60)) $((d % 60))
+        exit $status
+
+  # No desc on purpose: hidden from `task --list`, but callable by `ship`.
+  ship:run:
+    cmds:
+      - task: ship:preflight
+      # Leaf tasks on purpose: vars passed to docker:push don't reach its subtasks.
+      - task: docker:push:api
+        vars: { TAG: '{{.GIT_COMMIT}}', PLATFORMS: '{{.SHIP_PLATFORMS}}' }
+      - task: docker:push:frontend
+        vars: { TAG: '{{.GIT_COMMIT}}', PLATFORMS: '{{.SHIP_PLATFORMS}}' }
+      - task: helm:deploy
+        vars: { IMAGE_TAG: '{{.GIT_COMMIT}}' }
+      # Surface a failed/stuck rollout instead of reporting success early.
+      - kubectl rollout status deployment/{{.HELM_RELEASE}}-api -n {{.HELM_NS}} --timeout={{.HELM_TIMEOUT}}
+      - kubectl rollout status deployment/{{.HELM_RELEASE}}-frontend -n {{.HELM_NS}} --timeout={{.HELM_TIMEOUT}}
+
+  ship:preflight:
+    desc: Refuse to ship uncommitted changes; show the target cluster
+    cmds:
+      # Images are tagged by commit, so tracked changes would ship code that
+      # matches no commit. Untracked files are ignored.
+      - |
+        dirty="$(git status --porcelain --untracked-files=no)"
+        test -z "$dirty" || {
+          echo "✗ Uncommitted changes — the deployed image would not match {{.GIT_COMMIT}}:"
+          echo "$dirty"
+          exit 1
+        }
+        echo "✓ Working tree clean at {{.GIT_COMMIT}}"
+      - 'echo "✓ Target: $(kubectl config current-context) / namespace {{.HELM_NS}}"'
+      - helm lint {{.DIST_DIR}}/{{.HELM_CHART}} -f {{.DIST_DIR}}/{{.HELM_VALUES}} --quiet
 
   # ── CLI cross-compilation ─────────────────────────────────────────────────────
 
