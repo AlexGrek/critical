@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use serde_json::Value;
+use crit_shared::util_models::{AccessControlStore, Permissions};
+use serde_json::{Value, json};
 
 use crate::db::ArangoDb;
 use crate::error::AppError;
@@ -9,7 +10,7 @@ use crate::middleware::auth::Auth;
 
 use super::gitops_controller::{
     KindController, inject_create_defaults, standard_to_external, standard_to_internal,
-    strip_unknown_fields,
+    parse_acl, strip_unknown_fields,
 };
 
 /// Top-level fields accepted by the ticket group API.
@@ -17,7 +18,7 @@ use super::gitops_controller::{
 const TICKET_GROUP_ALLOWED_FIELDS: &[&str] = &[
     "id", "_key",
     "name", "description", "ticket_types", "project",
-    "labels", "annotations", "acl", "state", "deletion", "hash_code",
+    "labels", "annotations", "acl", "state", "hash_code",
 ];
 
 /// Fields returned in list queries (DB-level projection — avoids fetching ticket_types).
@@ -39,7 +40,7 @@ impl TicketGroupController {
 /// Validate a raw ticket group id (with or without the `tg_` prefix).
 ///
 /// Returns the bare code (no prefix) on success, or a descriptive error string.
-fn validate_ticket_group_id(raw: &str) -> Result<&str, String> {
+pub(super) fn validate_ticket_group_id(raw: &str) -> Result<&str, String> {
     let code = raw.strip_prefix("tg_").unwrap_or(raw);
     if code.len() < 2 || code.len() > 6 {
         return Err(format!(
@@ -65,7 +66,7 @@ fn bare_code(id: &str) -> &str {
 
 /// Build the composite ArangoDB `_key` for a ticket group.
 /// Format: `{project}__{code}` where code is the bare uppercase letters.
-fn composite_key(project_id: &str, code: &str) -> String {
+pub(super) fn composite_key(project_id: &str, code: &str) -> String {
     format!("{}__{}", project_id, code)
 }
 
@@ -96,7 +97,32 @@ impl KindController for TicketGroupController {
         composite_key(project_id, code)
     }
 
+    async fn prepare_scoped_write(
+        &self,
+        body: &mut Value,
+        existing: Option<&Value>,
+        _parent: Option<&Value>,
+    ) -> Result<(), AppError> {
+        if let Some(existing) = existing {
+            let obj = body.as_object_mut().ok_or_else(|| AppError::bad_request("expected a ticket group object"))?;
+            for &field in TICKET_GROUP_ALLOWED_FIELDS {
+                if let Some(value) = existing.get(field) {
+                    obj.entry(field).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn to_internal(&self, mut body: Value, _auth: &Auth) -> Result<Value, AppError> {
+        if body.get("acl").is_some() {
+            let acl = parse_acl(&body).map_err(|_| AppError::validation("invalid ticket group ACL"))?;
+            let list: Vec<Value> = acl.list.iter().map(|entry| json!({
+                "permissions": entry.permissions.bits(),
+                "principals": entry.principals,
+            })).collect();
+            body["acl"] = json!({ "list": list, "last_mod_date": acl.last_mod_date });
+        }
         // Validate and normalise the `id` field; set composite `_key`.
         if let Some(obj) = body.as_object_mut() {
             let project_id = obj
@@ -134,13 +160,18 @@ impl KindController for TicketGroupController {
     fn to_external(&self, doc: Value) -> Value {
         // Recover the user-visible `id = "tg_{code}"` from the composite `_key` BEFORE
         // standard_to_external renames _key → id (which would expose the raw composite key).
+        let project = doc.get("project").and_then(Value::as_str).unwrap_or_default();
         let tg_id = doc
             .get("_key")
-            .and_then(|v| v.as_str())
-            .and_then(|key| key.splitn(2, "__").nth(1))
+            .and_then(Value::as_str)
+            .and_then(|key| key.strip_prefix(project)?.strip_prefix("__"))
             .map(|code| format!("tg_{}", code));
 
         let mut out = standard_to_external(doc);
+
+        if let Some(obj) = out.as_object_mut() {
+            obj.remove("ticket_number");
+        }
 
         // Override the `id` field with the user-visible form if we extracted a code.
         if let Some(id) = tg_id {
@@ -164,10 +195,39 @@ impl KindController for TicketGroupController {
         true
     }
 
-    /// No super-permission short-circuit: access is governed entirely by the
-    /// parent project's ACL (with hybrid fallback to the resource's own ACL).
-    fn super_permission(&self) -> Option<&str> {
-        None
+    fn scoped_fetch_permission(&self) -> Permissions {
+        Permissions::FETCH
+    }
+
+    fn read_permission_bits(&self) -> u8 {
+        Permissions::LIST.bits()
+    }
+
+    fn project_acl_scope(&self) -> Option<&'static str> {
+        Some("ticketgroups")
+    }
+
+    fn uses_resource_acl(&self) -> bool {
+        true
+    }
+
+    fn check_hybrid_acl(
+        &self,
+        doc: &Value,
+        principals: &[String],
+        required: Permissions,
+        project_acl: Option<&AccessControlStore>,
+    ) -> bool {
+        let project_grant = self.check_project_acl(project_acl, principals, required);
+        // A ticket writer does not gain the ability to edit the group's ACL or workflow.
+        if required.contains(Permissions::MODIFY) && !project_grant {
+            return false;
+        }
+
+        if doc.pointer("/acl/list").and_then(Value::as_array).is_some_and(|list| !list.is_empty()) {
+            return parse_acl(doc).is_ok_and(|acl| acl.check_permission(principals, required));
+        }
+        project_grant
     }
 
     fn prepare_create(&self, body: &mut Value, user_id: &str) {
@@ -175,6 +235,7 @@ impl KindController for TicketGroupController {
             "[ACL] TicketGroupController::prepare_create: user={}",
             user_id
         );
+        body.as_object_mut().map(|obj| obj.remove("state"));
         inject_create_defaults(body, user_id);
         // No custom ACL entry — access inherits from the project ACL.
     }

@@ -12,6 +12,13 @@ use crit_shared::util_models::{AccessControlList, AccessControlStore, Permission
 // KindController trait
 // ---------------------------------------------------------------------------
 
+/// Collection and foreign key used when scoped resources share a parent ACL.
+#[derive(Clone, Copy)]
+pub struct ScopedAclParent {
+    pub collection: &'static str,
+    pub key_field: &'static str,
+}
+
 /// Trait that each kind-specific controller implements to handle authorization
 /// and document transformation for the generic gitops API.
 #[async_trait]
@@ -95,6 +102,46 @@ pub trait KindController: Send + Sync {
         None
     }
 
+    /// Whether a scoped ACL document can override the project's grants.
+    fn uses_resource_acl(&self) -> bool {
+        self.project_acl_scope().is_none()
+    }
+
+    fn scoped_acl_parent(&self) -> Option<ScopedAclParent> {
+        None
+    }
+
+    fn scoped_parent_key(&self, _project_id: &str, _doc: &Value) -> Option<String> {
+        None
+    }
+
+    async fn load_scoped_acl_parent(
+        &self,
+        db: &ArangoDb,
+        project_id: &str,
+        doc: &Value,
+    ) -> Result<Option<Value>, AppError> {
+        let Some(parent) = self.scoped_acl_parent() else {
+            return Ok(None);
+        };
+        let key = self.scoped_parent_key(project_id, doc)
+            .ok_or_else(|| AppError::not_found(parent.collection))?;
+        db.generic_get_scoped(parent.collection, project_id, &key)
+            .await?
+            .map(Some)
+            .ok_or_else(|| AppError::not_found(parent.collection))
+    }
+
+    /// Prepare a scoped write after its project and parent ACLs have been checked.
+    async fn prepare_scoped_write(
+        &self,
+        _body: &mut Value,
+        _existing: Option<&Value>,
+        _parent: Option<&Value>,
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+
     fn check_project_acl(
         &self,
         project_acl: Option<&AccessControlStore>,
@@ -116,6 +163,10 @@ pub trait KindController: Send + Sync {
     /// Bitmask for READ permission used in AQL-level filtering.
     fn read_permission_bits(&self) -> u8 {
         Permissions::READ.bits()
+    }
+
+    fn scoped_fetch_permission(&self) -> Permissions {
+        Permissions::READ
     }
 
     /// Bitmask for WRITE permission used in AQL-level filtering.
@@ -147,7 +198,7 @@ pub trait KindController: Send + Sync {
 
     /// Check hybrid ACL permission for a single document.
     /// Uses the resource's own ACL if non-empty, otherwise falls back to
-    /// the project's full ACL (all entries, no scope filtering).
+    /// the project's ACL, filtered by the kind's scope when configured.
     fn check_hybrid_acl(
         &self,
         doc: &Value,
@@ -155,16 +206,13 @@ pub trait KindController: Send + Sync {
         required: Permissions,
         project_acl: Option<&AccessControlStore>,
     ) -> bool {
-        if self.project_acl_scope().is_some() {
-            return self.check_project_acl(project_acl, principals, required);
-        }
-        // Check resource's own ACL first
-        if let Ok(acl) = parse_acl(doc) {
-            if !acl.list.is_empty() {
-                return acl.check_permission(principals, required);
+        if self.uses_resource_acl() {
+            if let Some(list) = doc.pointer("/acl/list").and_then(Value::as_array) {
+                if !list.is_empty() {
+                    return parse_acl(doc).is_ok_and(|acl| acl.check_permission(principals, required));
+                }
             }
         }
-        // Fallback to full project ACL — no scope filtering
         self.check_project_acl(project_acl, principals, required)
     }
 }

@@ -1,0 +1,113 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Critical ticket group manifest
+type: object
+required: [kind, project, id, name]
+additionalProperties: false
+properties:
+  kind:
+    enum: [ticketgroup, ticketgroups]
+  project:
+    type: string
+    minLength: 1
+  id:
+    type: string
+    pattern: '^(tg_)?[A-Z]{2,6}$'
+  name:
+    type: string
+    pattern: '\S'
+  description:
+    type: [string, 'null']
+  ticket_types:
+    type: array
+    items:
+      $ref: '#/$defs/ticketType'
+  acl:
+    type: object
+    required: [list]
+    additionalProperties: false
+    properties:
+      last_mod_date:
+        type: string
+        format: date-time
+      list:
+        description: A nonempty list overrides project grants for this group and its tickets.
+        type: array
+        items:
+          type: object
+          required: [permissions, principals]
+          additionalProperties: false
+          properties:
+            permissions:
+              type: integer
+              minimum: 0
+              maximum: 127
+            principals:
+              type: array
+              items:
+                type: string
+                minLength: 1
+  labels:
+    $ref: '#/$defs/stringMap'
+  annotations:
+    $ref: '#/$defs/stringMap'
+$defs:
+  stringMap:
+    type: object
+    additionalProperties:
+      type: string
+  ticketType:
+    type: object
+    required: [name, statuses]
+    additionalProperties: false
+    properties:
+      name:
+        type: string
+        pattern: '\S'
+      description:
+        type: [string, 'null']
+      statuses:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          required: [name, category]
+          additionalProperties: false
+          properties:
+            name:
+              type: string
+              pattern: '\S'
+            category:
+              enum: [todo, in_progress, done]
+      fields:
+        type: array
+        items:
+          $ref: '#/$defs/ticketField'
+  ticketField:
+    type: object
+    required: [name, field_type, required]
+    additionalProperties: false
+    properties:
+      name:
+        type: string
+        pattern: '\S'
+      field_type:
+        enum: [text, number, boolean, date, user, single_select, multi_select]
+      required:
+        type: boolean
+      description:
+        type: [string, 'null']
+      options:
+        type: array
+        uniqueItems: true
+        items:
+          type: string
+          minLength: 1
+    if:
+      properties:
+        field_type:
+          enum: [single_select, multi_select]
+    then:
+      required: [options]
+      properties:
+        options:
+          minItems: 1

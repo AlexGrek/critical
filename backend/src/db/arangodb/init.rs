@@ -29,6 +29,7 @@ const VERTEX_COLLECTIONS: &[&str] = &[
     "system_events",
     "crds",
     "ticketgroups",
+    "tickets",
     "secrets",
 ];
 
@@ -49,6 +50,7 @@ pub const WRITE_COLLECTIONS: &[&str] = &[
     "resource_events",
     "crds",
     "ticketgroups",
+    "tickets",
     "secrets",
 ];
 
@@ -68,6 +70,7 @@ pub struct CollectionHandles {
     pub persistent_files: Collection<ReqwestClient>,
     pub system_events: Collection<ReqwestClient>,
     pub crds: Collection<ReqwestClient>,
+    pub tickets: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
     pub project_secrets: Collection<ReqwestClient>,
 }
@@ -146,6 +149,8 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
 
+    let tickets = db.collection("tickets").await.map_err(|e| anyhow!(e.to_string()))?;
+
     let project_secrets = db
         .collection("secrets")
         .await
@@ -167,6 +172,7 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         system_events,
         crds,
         ticket_groups,
+        tickets,
         project_secrets,
     })
 }
@@ -252,6 +258,7 @@ pub async fn ensure_indexes(
     // Indexes for project-scoped collections: composite filter on project + deletion.
     // Add new scoped collections here as they are introduced.
     create_persistent_index(base_url, db_name, user, password, "ticketgroups", &["project", "deletion"]).await?;
+    create_persistent_index(base_url, db_name, user, password, "tickets", &["project", "deletion"]).await?;
     create_persistent_index(base_url, db_name, user, password, "secrets", &["project", "deletion"]).await?;
 
     // memberships: most queries filter by group (+ deletion); principal-first lookups also common.

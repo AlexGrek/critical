@@ -31,16 +31,31 @@ fn strip_server_fields(mut value: Value) -> Value {
 /// 9. Handle 409 conflicts with a clear message
 /// 10. Print success message
 pub async fn run(kind: &str, id: &str) -> Result<()> {
+    edit(kind, id, None).await
+}
+
+pub async fn run_scoped(project: &str, kind: &str, id: &str) -> Result<()> {
+    edit(kind, id, Some(project)).await
+}
+
+async fn edit(kind: &str, id: &str, project: Option<&str>) -> Result<()> {
     let ctx = context::require_current()?;
     let api_kind = to_api_kind(kind);
 
     // 1. Fetch the resource
-    let resource = api::get_kind(&ctx.url, &ctx.token, &api_kind, id).await?;
+    let resource = match project {
+        Some(project) => api::get_scoped_kind(&ctx.url, &ctx.token, project, &api_kind, id).await?,
+        None => api::get_kind(&ctx.url, &ctx.token, &api_kind, id).await?,
+    };
 
     // 2 & 3. Strip server fields and inject kind
     let stripped = strip_server_fields(resource.clone());
     let mut for_editor = stripped;
     if let Some(obj) = for_editor.as_object_mut() {
+        if api_kind == "tickets" {
+            obj.remove("workflow");
+            obj.remove("status_category");
+        }
         obj.insert("kind".to_string(), serde_json::json!(to_singular_kind(&api_kind)));
     }
 
@@ -118,21 +133,21 @@ pub async fn run(kind: &str, id: &str) -> Result<()> {
         obj.remove("kind");
     }
 
-    // 7. Re-fetch hash_code from server (same pattern as apply.rs)
-    if let Some(existing) = api::try_get_kind(&ctx.url, &ctx.token, &api_kind, id).await? {
-        if let Some(hash) = existing.get("hash_code").and_then(|v| v.as_str()) {
-            if let Some(obj) = edited_value.as_object_mut() {
-                obj.insert(
-                    "hash_code".to_string(),
-                    serde_json::Value::String(hash.to_string()),
-                );
+    let result = if let Some(project) = project {
+        if edited_value["project"].as_str() != Some(project) {
+            anyhow::bail!("project must remain '{project}'");
+        }
+        edited_value["hash_code"] = resource["hash_code"].clone();
+        api::update_scoped_object(&ctx.url, &ctx.token, project, &api_kind, id, edited_value).await
+    } else {
+        if let Some(existing) = api::try_get_kind(&ctx.url, &ctx.token, &api_kind, id).await? {
+            if let Some(hash) = existing.get("hash_code").and_then(Value::as_str) {
+                edited_value["hash_code"] = serde_json::json!(hash);
             }
         }
-    }
-
-    // 8 & 9. POST via apply_object() and handle 409 conflicts
-    api::apply_object(&ctx.url, &ctx.token, &api_kind, id, edited_value).await
-        .map_err(|e| {
+        api::apply_object(&ctx.url, &ctx.token, &api_kind, id, edited_value).await
+    };
+    result        .map_err(|e| {
             if e.to_string().contains("(409 Conflict)") {
                 anyhow::anyhow!("{}/{} was modified since last read — re-run edit to retry", kind, id)
             } else {

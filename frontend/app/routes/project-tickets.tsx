@@ -25,7 +25,6 @@ import {
   Loader2,
   AlertCircle,
   ChevronRight,
-  CheckCircle2,
 } from "lucide-react";
 import { cn, formatDate } from "~/lib/utils";
 
@@ -217,13 +216,13 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
     `/api/v1/global/projects/${project_id}`,
     { credentials: "include" }
   );
-  if (!projectRes.ok) {
+  if (!projectRes.ok && projectRes.status !== 404) {
     if (projectRes.status === 401 || projectRes.status === 403) {
       throw new Response("Unauthorized", { status: 401 });
     }
     throw new Response("Failed to load project", { status: projectRes.status });
   }
-  const project: ProjectBrief = await projectRes.json();
+  const project: ProjectBrief = projectRes.ok ? await projectRes.json() : { id: project_id, name: project_id };
 
   // Fetch ticket groups
   const tgRes = await fetch(
@@ -254,7 +253,15 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
         permission_bits: 0,
       };
 
-  return { project, ticketGroups: tgData.items, access };
+  const permissions = await Promise.all(tgData.items.map(async (group) => {
+    const res = await fetch(
+      `/api/v1/accesscheck/projects/${encodeURIComponent(project_id)}/ticketgroups/${encodeURIComponent(group.id)}`,
+      { credentials: "include" }
+    );
+    const grant: AccessCheckResult | undefined = res.ok ? await res.json() : undefined;
+    return [group.id, grant?.can_modify ?? false] as const;
+  }));
+  return { project, ticketGroups: tgData.items, access, canManage: Object.fromEntries(permissions) };
 }
 
 // ---------------------------------------------------------------------------
@@ -355,8 +362,6 @@ function TicketGroupEditor({
   const [newTypeStatusName, setNewTypeStatusName] = useState("");
   const [newTypeStatusCategory, setNewTypeStatusCategory] = useState<"todo" | "in_progress" | "done">("todo");
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleDetailsSubmit = () => {
     setError("");
@@ -367,14 +372,12 @@ function TicketGroupEditor({
     const body = JSON.stringify({
       id: ticketGroup.id,
       name: editForm.name,
-      description: editForm.description || undefined,
+      description: editForm.description || null,
       project: ticketGroup.project,
       hash_code: ticketGroup.hash_code,
       ticket_types: editForm.ticket_types,
     });
     onSave("update", body);
-    setSaved(true);
-    savedTimerRef.current = setTimeout(() => setSaved(false), 2500);
   };
 
   const handleAddTicketType = () => {
@@ -389,7 +392,14 @@ function TicketGroupEditor({
     }
     const newType: TicketTypeDef = {
       name: newTypeName,
-      statuses: [{ name: newTypeStatusName, category: newTypeStatusCategory }],
+      statuses: [
+        { name: newTypeStatusName.trim(), category: newTypeStatusCategory },
+        ...([
+          { name: "To do", category: "todo" },
+          { name: "In progress", category: "in_progress" },
+          { name: "Done", category: "done" },
+        ] as const).filter((status) => status.category !== newTypeStatusCategory && status.name !== newTypeStatusName.trim()),
+      ],
       fields: [],
     };
     setEditForm({
@@ -416,18 +426,16 @@ function TicketGroupEditor({
     const body = JSON.stringify({
       id: ticketGroup.id,
       name: editForm.name,
-      description: editForm.description || undefined,
+      description: editForm.description || null,
       project: ticketGroup.project,
       hash_code: ticketGroup.hash_code,
       ticket_types: editForm.ticket_types,
     });
     onSave("update", body);
-    setSaved(true);
-    savedTimerRef.current = setTimeout(() => setSaved(false), 2500);
   };
 
   const yamlValue = useMemo<Record<string, unknown>>(
-    () => ticketGroup as unknown as Record<string, unknown>,
+    () => ({ ...ticketGroup, kind: "ticketgroup" }),
     [ticketGroup]
   );
 
@@ -601,18 +609,20 @@ function TicketGroupEditor({
       {/* Footer */}
       <div className="shrink-0 border-t border-gray-200 dark:border-gray-800 p-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          {saved && (
-            <div className="flex items-center gap-1.5 text-green-600 dark:text-green-400">
-              <CheckCircle2 className="w-4 h-4" />
-              <span className="text-xs font-medium">Saved!</span>
-            </div>
-          )}
           <YamlEditorDrawer
             value={yamlValue}
             readOnlyFields={["state", "hash_code", "deletion"]}
-            triggerLabel="View YAML"
-            drawerTitle={`${ticketGroup.id} - YAML`}
-            disabled={false}
+            triggerLabel="Edit YAML"
+            drawerTitle={`${ticketGroup.id} YAML`}
+            onSave={async (value) => {
+              const path = `/api/v1/projects/${encodeURIComponent(ticketGroup.project)}/ticketgroups/${encodeURIComponent(ticketGroup.id)}`;
+              const res = await fetch(path, {
+                method: "PUT", credentials: "include", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ ...value, hash_code: ticketGroup.hash_code }),
+              });
+              if (!res.ok) throw new Error(await parseApiError(res));
+              await onLoadGroup(ticketGroup.id);
+            }}
             data-testid="tg-yaml-drawer"
           />
         </div>
@@ -647,7 +657,7 @@ function TicketGroupEditor({
 // ---------------------------------------------------------------------------
 
 export default function ProjectTicketsPage() {
-  const { project, ticketGroups, access } = useLoaderData<typeof clientLoader>();
+  const { project, ticketGroups, access, canManage } = useLoaderData<typeof clientLoader>();
   const fetcher = useFetcher<ActionResult>();
   const revalidator = useRevalidator();
 
@@ -713,6 +723,7 @@ export default function ProjectTicketsPage() {
       setSelectedTg(null);
     } else {
       setSelectedTgId(tgId);
+      setSelectedTg(null);
       loadTicketGroup(tgId);
     }
   };
@@ -792,6 +803,8 @@ export default function ProjectTicketsPage() {
             >
               {project.name}
             </Link>
+            <span>/</span>
+            <Link to={`/p/${project.id}/tickets`} className="hover:underline">Tickets</Link>
             <span>/</span>
             <span className="text-gray-900 dark:text-gray-100">Ticket Groups</span>
           </div>
@@ -1049,9 +1062,9 @@ export default function ProjectTicketsPage() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  disabled={!access.can_modify}
+                                  disabled={!canManage[tg.id]}
                                   title={
-                                    !access.can_modify
+                                    !canManage[tg.id]
                                       ? "You don't have write access"
                                       : undefined
                                   }
@@ -1066,7 +1079,7 @@ export default function ProjectTicketsPage() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  disabled={!access.can_modify && selectedTgId !== tg.id}
+                                  disabled={!canManage[tg.id] && selectedTgId !== tg.id}
                                   onClick={() => handleEditClick(tg.id)}
                                   data-testid={`edit-tg-${tg.id}`}
                                   className="text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-100"
@@ -1091,8 +1104,9 @@ export default function ProjectTicketsPage() {
             </Card>
 
             {/* Editor panel */}
-            {selectedTgId && selectedTg && (
+            {selectedTgId && selectedTg?.id === selectedTgId && (
               <TicketGroupEditor
+                key={selectedTg.hash_code ?? selectedTg.id}
                 ticketGroup={selectedTg}
                 onLoadGroup={loadTicketGroup}
                 onSave={handleSaveTg}

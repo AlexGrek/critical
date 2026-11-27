@@ -1,0 +1,34 @@
+kind: ticketgroup
+id: tg_BUG
+project: example-project
+name: Bug reports
+acl:
+  list:
+    - permissions: 31
+      principals: [g_engineering]
+    - permissions: 7
+      principals: [g_support]
+ticket_types:
+  - name: Bug
+    statuses:
+      - name: Open
+        category: todo
+      - name: Investigating
+        category: in_progress
+      - name: Resolved
+        category: done
+    fields:
+      - name: Severity
+        field_type: single_select
+        required: true
+        options: [minor, major, critical]
+---
+kind: ticket
+id: BUG-1
+project: example-project
+ticket_group: tg_BUG
+ticket_type: Bug
+title: Keyboard focus leaves the dialog
+priority: high
+fields:
+  Severity: major

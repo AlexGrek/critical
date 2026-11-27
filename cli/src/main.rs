@@ -105,6 +105,15 @@ enum Commands {
         action: TicketGroupsAction,
     },
 
+    /// Manage tickets within a project
+    Tickets {
+        /// Project ID
+        #[arg(short, long)]
+        project: String,
+        #[command(subcommand)]
+        action: TicketsAction,
+    },
+
     /// Manage project secrets
     Secrets {
         /// Project ID
@@ -119,6 +128,31 @@ enum Commands {
         #[command(subcommand)]
         action: DebugAction,
     },
+}
+
+#[derive(Subcommand)]
+enum TicketsAction {
+    /// List accessible tickets
+    List {
+        #[arg(short, long, default_value = "table")]
+        output: OutputFormat,
+        #[arg(short, long)]
+        interactive: bool,
+    },
+    /// Fetch one ticket
+    Get {
+        id: String,
+        #[arg(short, long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Export a ticket as an apply-ready YAML document
+    Describe { id: String },
+    /// Edit a ticket as YAML
+    Edit { id: String },
+    /// Move a ticket to another status in its workflow
+    Transition { id: String, status: String },
+    /// Delete a ticket
+    Delete { id: String },
 }
 
 #[derive(Subcommand)]
@@ -261,6 +295,26 @@ async fn main() {
             TicketGroupsAction::Describe { project, id } => {
                 commands::gitops::describe_ticket_group(&project, &id).await
             }
+        },
+        Commands::Tickets { project, action } => match action {
+            TicketsAction::List { output, interactive } => {
+                if interactive {
+                    commands::gitops::list_scoped_interactive(&project, "tickets").await
+                } else {
+                    commands::gitops::list_scoped_impl(&project, "tickets", output).await
+                }
+            }
+            TicketsAction::Get { id, output } => {
+                commands::gitops::get_scoped_impl(&project, "tickets", &id, output).await
+            }
+            TicketsAction::Describe { id } => {
+                commands::gitops::describe_scoped_impl(&project, "tickets", &id).await
+            }
+            TicketsAction::Edit { id } => commands::edit::run_scoped(&project, "tickets", &id).await,
+            TicketsAction::Transition { id, status } => {
+                commands::gitops::transition_ticket(&project, &id, &status).await
+            }
+            TicketsAction::Delete { id } => commands::gitops::delete_ticket(&project, &id).await,
         },
         Commands::Secrets { project, action } => match action {
             SecretsAction::List { output } => {

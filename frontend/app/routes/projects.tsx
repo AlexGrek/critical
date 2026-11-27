@@ -175,14 +175,14 @@ export default function ProjectPage() {
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isAddFeatureModalOpen, setIsAddFeatureModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<string>(
-    (project.enabled_services?.[0]) || "overview"
+    (project.enabled_services?.[0] === "tickets" ? "tasks" : project.enabled_services?.[0]) || "overview"
   );
   const [isSavingFeatures, setIsSavingFeatures] = useState(false);
   const [featureError, setFeatureError] = useState("");
   const revalidator = useRevalidator();
 
   const AVAILABLE_FEATURES = [
-    { id: "tickets", name: "Tickets", description: "Issue tracking and ticket management" },
+    { id: "tasks", name: "Tickets", description: "Issue tracking and ticket management" },
     { id: "pipelines", name: "Pipelines", description: "CI/CD pipeline management" },
     { id: "secrets", name: "Secrets", description: "Manage credentials for OffloadMQ Agent V2" },
   ];
@@ -191,7 +191,7 @@ export default function ProjectPage() {
     setFeatureError("");
     setIsSavingFeatures(true);
     try {
-      const currentServices = project.enabled_services || [];
+      const currentServices = (project.enabled_services || []).map((service) => service === "tickets" ? "tasks" : service);
       const isEnabled = currentServices.includes(featureId);
       const newServices = isEnabled
         ? currentServices.filter((s) => s !== featureId)
@@ -262,7 +262,7 @@ export default function ProjectPage() {
     revalidator.revalidate();
   }, [project, revalidator]);
 
-  const enabledServices = project.enabled_services || [];
+  const enabledServices = [...new Set((project.enabled_services || []).map((service) => service === "tickets" ? "tasks" : service))];
   const repositories = project.repositories || [];
 
   // ── Repositories ──────────────────────────────────────────────────────────
@@ -572,7 +572,7 @@ export default function ProjectPage() {
                   value={service}
                   data-testid={`project-tab-${service}`}
                 >
-                  {service === "secrets" ? "Secrets" : service}
+                  {service === "tasks" ? "Tickets" : service === "secrets" ? "Secrets" : service}
                 </Tabs.Trigger>
               ))}
             </Tabs.List>
@@ -1170,27 +1170,21 @@ export default function ProjectPage() {
           {/* ── Enabled Services tabs ── */}
           {enabledServices.map((service) => (
             <Tabs.Content key={service} value={service} className="pt-6">
-              {service === "tickets" ? (
+              {service === "tasks" ? (
                 <Card className="w-full">
                   <CardHeader>
                     <div className="flex items-center justify-between">
                       <div>
-                        <CardTitle>Ticket Groups</CardTitle>
-                        <CardDescription>Manage issue types and workflows</CardDescription>
+                        <CardTitle>Tickets</CardTitle>
+                        <CardDescription>Track and manage project work</CardDescription>
                       </div>
                       <Link to={`/p/${project.id}/tickets`}>
                         <Button variant="primary" size="sm" data-testid="manage-tickets-button">
-                          Manage Ticket Groups
-                          <Plus className="w-3.5 h-3.5 ml-1.5" />
+                          Open tickets
                         </Button>
                       </Link>
                     </div>
                   </CardHeader>
-                  <CardContent>
-                    <Paragraph variant="muted" size="sm">
-                      Define ticket types and their workflows. Click "Manage Ticket Groups" to configure issue types, statuses, and custom fields.
-                    </Paragraph>
-                  </CardContent>
                 </Card>
               ) : service === "secrets" ? (
                 <ProjectSecrets key={project.id} projectId={project.id} />
@@ -1333,7 +1327,7 @@ export default function ProjectPage() {
             )}
             <div className="space-y-3">
               {AVAILABLE_FEATURES.map((feature) => {
-                const isEnabled = project.enabled_services?.includes(feature.id) ?? false;
+                const isEnabled = enabledServices.includes(feature.id);
                 return (
                   <button
                     key={feature.id}

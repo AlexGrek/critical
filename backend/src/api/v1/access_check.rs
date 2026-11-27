@@ -238,6 +238,25 @@ async fn access_check(
     // Resource missing — always 404, even for godmode, to keep semantics clean.
     let doc = doc.ok_or_else(|| AppError::not_found("not found"))?;
 
+    if let (Some(project), Some(project_doc)) = (project, project_doc.as_ref()) {
+        let parent = ctrl.load_scoped_acl_parent(&state.db, project, &doc).await?;
+        let acl_doc = parent.as_ref().unwrap_or(&doc);
+        let project_acl = parse_acl(project_doc).ok();
+        let effective_bits = if is_godmode {
+            Permissions::ROOT
+        } else {
+            Permissions::all().iter()
+                .filter(|permission| {
+                    ctrl.check_hybrid_acl(acl_doc, &principals, *permission, project_acl.as_ref())
+                })
+                .fold(Permissions::NONE, |bits, permission| bits | permission)
+        };
+        if !effective_bits.contains(Permissions::FETCH) {
+            return Err(AppError::not_found("not found"));
+        }
+        return Ok(build_response(kind, id, effective_bits));
+    }
+
     if is_godmode {
         log::debug!(
             "[ACCESSCHECK] {} (godmode) → {}/{}: ROOT",
@@ -251,17 +270,10 @@ async fn access_check(
     let resource_acl = parse_acl(&doc).unwrap_or_default();
 
     // For project-scoped resources with an empty ACL, fall back to the project's ACL.
-    let effective_acl = if let Some(project_doc) = project_doc {
-        parse_acl(&project_doc).unwrap_or_default()
-    } else if resource_acl.list.is_empty() {
+    let effective_acl = if resource_acl.list.is_empty() {
         if let Some(proj_id) = project {
-            state
-                .db
-                .generic_get("projects", proj_id)
-                .await
-                .map_err(AppError::Internal)?
-                .and_then(|proj| parse_acl(&proj).ok())
-                .unwrap_or_default()
+            state.db.generic_get("projects", proj_id).await?
+                .and_then(|proj| parse_acl(&proj).ok()).unwrap_or_default()
         } else {
             resource_acl
         }
@@ -269,14 +281,7 @@ async fn access_check(
         resource_acl
     };
 
-    // Accumulate effective bits: OR all ACL entries whose principals overlap ours.
-    let effective_bits = effective_acl
-        .list
-        .iter()
-        .filter(|entry| match (scope, entry.scope.as_deref()) {
-            (Some(scope), Some(entry_scope)) => entry_scope == "*" || entry_scope == scope,
-            _ => true,
-        })
+    let effective_bits = effective_acl.list.iter()
         .filter(|entry| entry.principals.iter().any(|p| principals.contains(p)))
         .fold(Permissions::NONE, |acc, entry| acc | entry.permissions);
 

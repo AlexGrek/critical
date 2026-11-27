@@ -236,6 +236,8 @@ impl ArangoDb {
         required_perm: u8,
         super_bypass: bool,
         project_acl_scope: Option<&str>,
+        uses_resource_acl: bool,
+        acl_parent: Option<crate::controllers::gitops_controller::ScopedAclParent>,
         fields: Option<&[&str]>,
         limit: Option<u32>,
         cursor: Option<&str>,
@@ -252,6 +254,7 @@ impl ArangoDb {
             ("@col", Value::String(collection.to_string())),
             ("project_id", Value::String(project_id.to_string())),
             ("project_acl_scope", json!(project_acl_scope)),
+            ("uses_resource_acl", json!(uses_resource_acl)),
             ("principals", serde_json::to_value(principals)?),
             ("required_perm", json!(required_perm)),
             ("super_bypass", Value::Bool(super_bypass)),
@@ -264,7 +267,18 @@ impl ArangoDb {
             ""
         };
 
-        let limit_clause = limit.map(|l| format!("LIMIT {}", l + 1)).unwrap_or_default();
+        let limit_clause = limit.map(|l| format!("LIMIT {}", u64::from(l) + 1)).unwrap_or_default();
+        let acl_source = if let Some(parent) = acl_parent {
+            vars.insert("@acl_parent", json!(parent.collection));
+            vars.insert("acl_parent_key_field", json!(parent.key_field));
+            r#"
+                FILTER IS_STRING(doc[@acl_parent_key_field])
+                LET acl_doc = DOCUMENT(@@acl_parent, doc[@acl_parent_key_field])
+                FILTER acl_doc != null AND acl_doc.deletion == null AND acl_doc.project == @project_id
+            "#
+        } else {
+            "LET acl_doc = doc"
+        };
 
         let query = format!(
             r#"
@@ -278,14 +292,14 @@ impl ArangoDb {
                 FILTER doc.deletion == null
                 {cursor_filter}
 
-                LET effective_acl = @project_acl_scope == null AND LENGTH(doc.acl.list || []) > 0
-                    ? (doc.acl.list || [])
-                    : project_acl
+                {acl_source}
+                LET has_resource_acl = @uses_resource_acl AND LENGTH(acl_doc.acl.list || []) > 0
+                LET effective_acl = has_resource_acl ? acl_doc.acl.list : project_acl
 
                 LET acl_pass = @super_bypass OR (
                     LENGTH(
                         FOR entry IN effective_acl
-                            FILTER @project_acl_scope == null OR entry.scope IN [null, "*", @project_acl_scope]
+                            FILTER has_resource_acl OR @project_acl_scope == null OR entry.scope IN [null, "*", @project_acl_scope]
                             FILTER BIT_AND(entry.permissions, @required_perm) == @required_perm
                             FILTER LENGTH(INTERSECTION(entry.principals, @principals)) > 0
                             LIMIT 1
@@ -324,6 +338,28 @@ impl ArangoDb {
             next_cursor,
             has_more,
         })
+    }
+
+    /// Reserve the next ticket number, or advance the sequence for a supplied manifest ID.
+    pub async fn reserve_ticket_number(&self, group: &str, requested: Option<u32>) -> Result<Option<u32>> {
+        let query = r#"
+            LET parent = DOCUMENT("ticketgroups", @group)
+            FILTER parent != null AND parent.deletion == null
+            LET previous = parent.ticket_number || 0
+            LET number = @requested == null ? previous + 1 : @requested
+            FILTER number <= 2147483647
+            UPDATE { _key: parent._key, _rev: parent._rev }
+                WITH { ticket_number: MAX([previous, number]) }
+                IN ticketgroups OPTIONS { ignoreRevs: false }
+            RETURN number
+        "#;
+        let vars = std::collections::HashMap::from([
+            ("group", json!(group)),
+            ("requested", json!(requested)),
+        ]);
+        super::upsert_with_retry(|| async {
+            Ok(self.aql::<u32>(query, vars.clone()).await?.into_iter().next())
+        }).await
     }
 
     /// Fetch a single project-scoped document, validating project membership.
@@ -443,7 +479,7 @@ impl ArangoDb {
 
         let query = r#"
             UPDATE { _key: @key, _rev: @rev } WITH @doc IN @@col
-            OPTIONS { ignoreRevs: false }
+            OPTIONS { ignoreRevs: false, mergeObjects: false }
         "#;
         let vars = std::collections::HashMap::from([
             ("@col", json!(collection)),

@@ -1,0 +1,56 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Critical ticket manifest
+type: object
+required: [kind, project, id, ticket_group, ticket_type, title]
+additionalProperties: false
+properties:
+  kind:
+    enum: [ticket, tickets]
+  project:
+    type: string
+    minLength: 1
+  id:
+    type: string
+    pattern: '^[A-Z]{2,6}-[1-9][0-9]{0,9}$'
+    description: The prefix must match the ticket group code. Ticket numbers run from 1 to 2147483647.
+  ticket_group:
+    type: string
+    pattern: '^(tg_)?[A-Z]{2,6}$'
+  ticket_type:
+    type: string
+    minLength: 1
+  title:
+    type: string
+    pattern: '\S'
+  description:
+    type: [string, 'null']
+  status:
+    type: string
+    minLength: 1
+    description: Defaults to the first status of the ticket type on creation.
+  priority:
+    enum: [lowest, low, medium, high, highest]
+    default: medium
+  assignee:
+    type: [string, 'null']
+    pattern: '^u_\S+$'
+  fields:
+    type: object
+    description: The ticket type defines allowed field names, value types, and required fields.
+    additionalProperties:
+      oneOf:
+        - type: string
+        - type: number
+        - type: boolean
+        - type: array
+          items:
+            type: string
+  labels:
+    $ref: '#/$defs/stringMap'
+  annotations:
+    $ref: '#/$defs/stringMap'
+$defs:
+  stringMap:
+    type: object
+    additionalProperties:
+      type: string

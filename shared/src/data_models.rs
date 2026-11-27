@@ -234,6 +234,7 @@ pub enum ProjectService {
     /// Custom internal tools and micro-apps.
     Apps,
     /// Issue tracking with kanban boards (JIRA alternative).
+    #[serde(alias = "tickets")]
     Tasks,
     /// Team discussion boards and threads.
     Talks,
@@ -299,9 +300,10 @@ pub struct TicketFieldDef {
 }
 
 /// Workflow category that classifies a status for burndown / progress tracking.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum StatusCategory {
+    #[default]
     Todo,
     InProgress,
     Done,
@@ -316,7 +318,7 @@ pub struct TicketStatus {
 
 /// A ticket type definition within a group (e.g. "Bug", "Story", "Epic").
 /// Each type has its own workflow statuses and optional custom fields.
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct TicketTypeDef {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -335,7 +337,7 @@ pub struct TicketTypeDef {
 /// A JIRA-style issue type scheme scoped to a project.
 ///
 /// The resource `id` must be 2-6 capital letters A-Z (e.g. `BUG`, `TASK`, `FEAT`).
-/// It is stored in ArangoDB as `_key = "tg_{id}"` (prefix added by the controller).
+/// The API exposes `tg_{CODE}` and ArangoDB stores `{project}__{CODE}`.
 /// Each group defines one or more ticket types, each with their own workflow
 /// statuses and optional custom fields.
 #[crit_derive::crit_resource(collection = "ticketgroups", prefix = "tg_")]
@@ -351,4 +353,43 @@ pub struct TicketGroup {
     pub ticket_types: Vec<TicketTypeDef>,
     /// Parent project `_key` — injected by the scoped gitops handler on create.
     pub project: String,
+}
+
+/// Priority independent of the ticket type's workflow.
+#[derive(Debug, Serialize, Deserialize, Clone, Copy, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketPriority {
+    Lowest,
+    Low,
+    #[default]
+    Medium,
+    High,
+    Highest,
+}
+
+#[crit_derive::crit_resource(collection = "tickets", prefix = "", no_acl)]
+pub struct Ticket {
+    #[brief]
+    pub project: String,
+    #[brief]
+    pub ticket_group: String,
+    #[brief]
+    pub ticket_type: String,
+    #[brief]
+    pub title: String,
+    pub description: Option<String>,
+    #[brief]
+    pub status: String,
+    #[brief]
+    pub status_category: StatusCategory,
+    #[brief]
+    pub priority: TicketPriority,
+    #[brief]
+    pub assignee: Option<String>,
+    #[serde(default)]
+    pub fields: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Server-managed copy of the definition used to validate this ticket.
+    pub workflow: TicketTypeDef,
+    /// Internal foreign key used for ACL checks.
+    pub ticket_group_key: String,
 }

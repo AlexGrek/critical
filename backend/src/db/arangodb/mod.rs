@@ -79,6 +79,7 @@ pub struct ArangoDb {
     pub persistent_files: Collection<ReqwestClient>,
     pub system_events: Collection<ReqwestClient>,
     pub crds: Collection<ReqwestClient>,
+    pub tickets: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
     pub project_secrets: Collection<ReqwestClient>,
 }
@@ -100,10 +101,10 @@ pub struct ArangoDb {
 /// Three attempts with exponential backoff (5 ms → 10 ms → give up) are enough
 /// to absorb the tight races that occur during parallel test runs while adding
 /// negligible latency in production where such collisions are rare.
-async fn upsert_with_retry<F, Fut>(mut f: F) -> Result<()>
+async fn upsert_with_retry<F, Fut, T>(mut f: F) -> Result<T>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<()>>,
+    Fut: std::future::Future<Output = Result<T>>,
 {
     const MAX_ATTEMPTS: u32 = 3;
     for attempt in 0..MAX_ATTEMPTS {
@@ -150,6 +151,7 @@ impl ArangoDb {
             persistent_files: handles.persistent_files,
             system_events: handles.system_events,
             crds: handles.crds,
+            tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
         };
@@ -190,6 +192,7 @@ impl ArangoDb {
             persistent_files: handles.persistent_files,
             system_events: handles.system_events,
             crds: handles.crds,
+            tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
         })
@@ -227,6 +230,7 @@ impl ArangoDb {
             persistent_files: handles.persistent_files,
             system_events: handles.system_events,
             crds: handles.crds,
+            tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
         })

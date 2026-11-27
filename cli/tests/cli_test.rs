@@ -1124,3 +1124,33 @@ fn test_project_secret_cli_lifecycle() {
 
     delete_project(&token, &project);
 }
+
+#[test]
+#[ignore]
+fn test_ticket_cli_lifecycle() {
+    let home = TempDir::new().unwrap();
+    let token = login_user("root", "changeme");
+    let project = format!("ticket_cli_{}", &unique_user()[8..]);
+    create_project(&token, &project, "Ticket CLI Project");
+    write_context(&home, &token);
+
+    let yaml = format!(
+        "kind: ticketgroup\nproject: {project}\nid: BUG\nname: Bugs\nticket_types:\n  - name: Bug\n    statuses:\n      - name: Open\n        category: todo\n      - name: Done\n        category: done\n---\nkind: ticket\nproject: {project}\nid: BUG-10\nticket_group: tg_BUG\nticket_type: Bug\ntitle: CLI round trip\n"
+    );
+    cr1t_cmd(&home).arg("apply").write_stdin(yaml).assert().success()
+        .stdout(predicate::str::contains("ticket/BUG-10 applied"));
+    cr1t_cmd(&home).args(["tickets", "-p", &project, "list"]).assert().success()
+        .stdout(predicate::str::contains("CLI round trip"));
+    cr1t_cmd(&home).args(["tickets", "-p", &project, "transition", "BUG-10", "Done"])
+        .assert().success();
+
+    let output = cr1t_cmd(&home).args(["tickets", "-p", &project, "describe", "BUG-10"])
+        .assert().success()
+        .stdout(predicate::str::contains("status: Done").and(predicate::str::contains("kind: ticket")))
+        .get_output().stdout.clone();
+    cr1t_cmd(&home).arg("apply").write_stdin(output).assert().success();
+    cr1t_cmd(&home).args(["tickets", "-p", &project, "delete", "BUG-10"]).assert().success();
+    cr1t_cmd(&home).args(["tickets", "-p", &project, "get", "BUG-10"]).assert().failure();
+    delete_ticket_group(&token, &project, "tg_BUG");
+    delete_project(&token, &project);
+}

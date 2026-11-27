@@ -41,6 +41,7 @@ fn headers_for(kind: &str) -> &'static [&'static str] {
         "groups" | "projects" => &["NAME", "ID", "DESCRIPTION"],
         "users" => &["NAME", "ID", "JOB_TITLE"],
         "memberships" => &["ID", "PRINCIPAL", "GROUP"],
+        "tickets" => &["ID", "TITLE", "TYPE", "STATUS", "PRIORITY", "ASSIGNEE"],
         "ticketgroups" => &["ID", "NAME", "TYPES", "PROJECT"],
         "secrets" => &["ID", "NAME", "TYPE", "AS"],
         _ => &["ID", "NAME"],
@@ -69,6 +70,14 @@ fn extract_row(kind: &str, item: &Value) -> Vec<String> {
             field(item, "name"),
             field(item, "type"),
             field(item, "as"),
+        ],
+        "tickets" => vec![
+            field(item, "id"),
+            truncate(field(item, "title"), 60),
+            field(item, "ticket_type"),
+            field(item, "status"),
+            field(item, "priority"),
+            field(item, "assignee"),
         ],
         "ticketgroups" => {
             let type_count = item
@@ -330,6 +339,11 @@ pub(crate) async fn describe_scoped_impl(project: &str, api_kind: &str, id: &str
     let mut response = api::get_scoped_kind(&ctx.url, &ctx.token, project, api_kind, id).await?;
 
     if let Some(obj) = response.as_object_mut() {
+        if api_kind == "tickets" {
+            for field in ["state", "hash_code", "deletion", "status_category", "workflow"] {
+                obj.remove(field);
+            }
+        }
         obj.insert("kind".to_string(), serde_json::json!(singular));
     }
 
@@ -338,7 +352,7 @@ pub(crate) async fn describe_scoped_impl(project: &str, api_kind: &str, id: &str
     Ok(())
 }
 
-async fn list_scoped_interactive(project: &str, api_kind: &str) -> Result<()> {
+pub(crate) async fn list_scoped_interactive(project: &str, api_kind: &str) -> Result<()> {
     use dialoguer::{FuzzySelect, theme::ColorfulTheme};
 
     let ctx = context::require_current()?;
@@ -356,7 +370,7 @@ async fn list_scoped_interactive(project: &str, api_kind: &str) -> Result<()> {
 
     let labels: Vec<String> = items.iter().map(|item| {
         let id = field(item, "id");
-        let name = field(item, "name");
+        let name = field(item, if api_kind == "tickets" { "title" } else { "name" });
         if name.is_empty() { id } else { format!("{:<30} {}", id, name) }
     }).collect();
 
@@ -389,4 +403,20 @@ pub async fn get_ticket_group(project: &str, id: &str, fmt: OutputFormat) -> Res
 
 pub async fn describe_ticket_group(project: &str, id: &str) -> Result<()> {
     describe_scoped_impl(project, "ticketgroups", id).await
+}
+
+pub async fn transition_ticket(project: &str, id: &str, status: &str) -> Result<()> {
+    let ctx = context::require_current()?;
+    let ticket = api::get_scoped_kind(&ctx.url, &ctx.token, project, "tickets", id).await?;
+    let body = serde_json::json!({"status": status, "hash_code": ticket["hash_code"]});
+    api::update_scoped_object(&ctx.url, &ctx.token, project, "tickets", id, body).await?;
+    println!("{id} → {status}");
+    Ok(())
+}
+
+pub async fn delete_ticket(project: &str, id: &str) -> Result<()> {
+    let ctx = context::require_current()?;
+    api::delete_scoped_object(&ctx.url, &ctx.token, project, "tickets", id).await?;
+    println!("{id} deleted");
+    Ok(())
 }

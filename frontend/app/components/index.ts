@@ -30,3 +30,5 @@ export { AppMenu } from "./AppMenu";
 export type { AppItem, AppMenuProps } from "./AppMenu";
 export { PrincipalChip } from "./PrincipalChip";
 export type { PrincipalChipProps } from "./PrincipalChip";
+
+export { Select } from "./Select";

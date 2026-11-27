@@ -216,3 +216,11 @@ contexts:
 | `cli/src/context.rs` | Context file load/save |
 | `cli/src/api.rs` | HTTP client calls to backend API |
 | `cli/src/commands/` | Command implementations (one file per command group) |
+
+## Tickets
+
+Use `cr1t tickets -p PROJECT list|get|describe|edit|transition|delete` for
+project-scoped tickets. `list` and `get` accept `-o table|yaml|json`.
+`list -i` opens an interactive picker. `describe ID` exports a manifest.
+Use `cr1t apply -f FILE` to create or update a manifest with `kind: ticket`,
+`project`, and a stable ticket ID. See [Tickets](tickets.md) for examples and schemas.

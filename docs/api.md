@@ -507,6 +507,35 @@ ticket_types: Vec<TicketTypeDef>
 
 **Brief fields:** `id`, `labels`, `annotations`, `name` (ticket_types excluded from list queries)
 
+### `tickets` (collection: `tickets`, project-scoped)
+
+All ticket operations use `/v1/projects/{project}/tickets` or
+`/v1/projects/{project}/tickets/{id}`. Standard scoped GET, POST, PUT, upsert,
+and DELETE methods apply. The group ACL governs ticket access. See [Tickets](tickets.md#group-access).
+
+```yaml
+ticket_group: tg_BUG
+ticket_type: Bug
+title: Keyboard focus leaves the dialog
+description: Optional steps to reproduce
+status: Open
+priority: high
+assignee: u_alice
+fields:
+  Severity: major
+```
+
+Collection POST can omit the ID to reserve the next ticket number. A supplied
+ID must use `CODE-number` and match the group code. The first workflow status,
+`medium` priority, and an empty fields map are creation defaults. Ticket group
+and type are immutable. Updates can omit fields to preserve them, send
+`description: null` or `assignee: null` to clear those values, and replace the
+custom-fields mapping by supplying `fields`. A stale `hash_code` returns `409`.
+
+Full responses include the server-managed `workflow` snapshot and
+`status_category`. Lists return `id`, `project`, `ticket_group`, `ticket_type`,
+`title`, `status`, `status_category`, `priority`, `assignee`, and `labels`.
+
 ### `crds` (collection: `crds`, no ACL, all authenticated users can read)
 
 ```
@@ -707,6 +736,7 @@ JWT middleware applied to all `/v1/*` routes.
 | `repo_credentials`   | `rc_`    |                           |
 | `crds`               | *(none)* | No ACL                    |
 | `ticketgroups`       | `tg_`    | Project-scoped            |
+| `tickets`            | *(none)* | Project-scoped, group ACL |
 | `secrets`            | *(none)* | Project-scoped, encrypted credential |
 | `permissions`        | *(none)* | Super-permissions store   |
 | `resource_history`   |          | Immutable snapshots       |

@@ -77,6 +77,8 @@ pub async fn list_scoped_objects(
             ctrl.read_permission_bits(),
             super_bypass,
             ctrl.project_acl_scope(),
+            ctrl.uses_resource_acl(),
+            ctrl.scoped_acl_parent(),
             ctrl.list_projection_fields(),
             query.limit,
             query.cursor.as_deref(),
@@ -130,9 +132,10 @@ pub async fn get_scoped_object(
             let (principals, super_bypass) =
                 resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
 
+            let parent = ctrl.load_scoped_acl_parent(&state.db, &project_id, &d).await?;
             if !super_bypass {
                 let project_acl = parse_acl(&project_doc).ok();
-                if !ctrl.check_hybrid_acl(&d, &principals, Permissions::READ, project_acl.as_ref())
+                if !ctrl.check_hybrid_acl(parent.as_ref().unwrap_or(&d), &principals, ctrl.scoped_fetch_permission(), project_acl.as_ref())
                 {
                     return Err(AppError::not_found(format!("{}/{}", kind, id)));
                 }
@@ -162,32 +165,30 @@ pub async fn create_scoped_object(
         )));
     }
 
-    let id = body
-        .get("id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| AppError::bad_request("missing 'id' field in request body"))?
-        .to_string();
-
     let (principals, super_bypass) =
         resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
 
+    let obj = body.as_object_mut().ok_or_else(|| AppError::bad_request("expected an object"))?;
+    obj.insert("project".to_string(), json!(project_id));
+    let parent = ctrl.load_scoped_acl_parent(&state.db, &project_id, &body).await?;
+
     if !super_bypass {
         let project_acl = parse_acl(&project_doc).ok();
-        let has_create = ctrl.check_project_acl(project_acl.as_ref(), &principals, Permissions::CREATE);
+        let has_create = match &parent {
+            Some(parent) => ctrl.check_hybrid_acl(parent, &principals, Permissions::CREATE, project_acl.as_ref()),
+            None => ctrl.check_project_acl(project_acl.as_ref(), &principals, Permissions::CREATE),
+        };
         if !has_create {
-            return Err(AppError::not_found(format!("{}/{}", kind, id)));
+            log::debug!("[ACL] scoped create denied: user={user_id}, project={project_id}, kind={kind}");
+            return Err(AppError::not_found(&kind));
         }
     }
 
-    // Inject project field
-    if let Some(obj) = body.as_object_mut() {
-        obj.insert(
-            "project".to_string(),
-            Value::String(project_id.clone()),
-        );
-    }
-
     ctrl.prepare_create(&mut body, &user_id);
+    ctrl.prepare_scoped_write(&mut body, None, parent.as_ref()).await?;
+    let id = body.get("id").and_then(Value::as_str)
+        .ok_or_else(|| AppError::bad_request("missing 'id' field in request body"))?
+        .to_owned();
     state.db.ensure_collection(&kind).await?;
 
     let mut doc = ctrl.to_internal(body, &state.auth)?;
@@ -205,7 +206,7 @@ pub async fn create_scoped_object(
     state.db.generic_create(&kind, doc).await.map_err(|e| {
         let msg = e.to_string();
         if msg.contains("unique constraint") || msg.contains("1210") {
-            AppError::conflict(format!("{}/{} already exists", kind, final_key))
+            AppError::conflict(format!("{kind}/{id} already exists"))
         } else {
             AppError::Internal(e)
         }
@@ -249,10 +250,12 @@ pub async fn update_scoped_object(
     let (principals, super_bypass) =
         resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
 
+    let parent = ctrl.load_scoped_acl_parent(&state.db, &project_id, &existing).await?;
+
     if !super_bypass {
         let project_acl = parse_acl(&project_doc).ok();
         if !ctrl.check_hybrid_acl(
-            &existing,
+            parent.as_ref().unwrap_or(&existing),
             &principals,
             Permissions::MODIFY,
             project_acl.as_ref(),
@@ -282,6 +285,7 @@ pub async fn update_scoped_object(
         }
     }
 
+    ctrl.prepare_scoped_write(&mut body, Some(&existing), parent.as_ref()).await?;
     let mut doc = ctrl.to_internal(body, &state.auth)?;
     let hash = compute_value_hash(&doc);
     if let Some(obj) = doc.as_object_mut() {
@@ -469,10 +473,12 @@ pub async fn delete_scoped_object(
     let (principals, super_bypass) =
         resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
 
+    let parent = ctrl.load_scoped_acl_parent(&state.db, &project_id, &existing).await?;
+
     if !super_bypass {
         let project_acl = parse_acl(&project_doc).ok();
         if !ctrl.check_hybrid_acl(
-            &existing,
+            parent.as_ref().unwrap_or(&existing),
             &principals,
             Permissions::MODIFY,
             project_acl.as_ref(),
