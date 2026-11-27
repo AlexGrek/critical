@@ -45,6 +45,7 @@ crit-shared = { path = "../shared" }
 gix = { version = "0.87.1", default-features = false, features = ["blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "max-performance-safe", "sha1"] }
 octocrab = "0.54.1"
 tempfile = "3.27.0"
+wasmi = { version = "2.0.3", default-features = false, features = ["stable", "std", "validate", "auto-dispatch"] }
 
 [dev-dependencies]
 serial_test = "3.3.1"
