@@ -38,17 +38,21 @@ spec:
             - name: ARANGO_STORAGE_ENGINE
               value: rocksdb
           livenessProbe:
-            httpGet:
-              path: /_api/version
-              port: http
+            exec:
+              command:
+                - sh
+                - -c
+                - 'wget -qO- --header="Authorization: Basic $(printf "root:%s" "$ARANGO_ROOT_PASSWORD" | base64 | tr -d "\n")" http://127.0.0.1:{{ .Values.arangodb.port }}/_api/version'
             initialDelaySeconds: 30
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 5
           readinessProbe:
-            httpGet:
-              path: /_api/version
-              port: http
+            exec:
+              command:
+                - sh
+                - -c
+                - 'wget -qO- --header="Authorization: Basic $(printf "root:%s" "$ARANGO_ROOT_PASSWORD" | base64 | tr -d "\n")" http://127.0.0.1:{{ .Values.arangodb.port }}/_api/version'
             initialDelaySeconds: 10
             periodSeconds: 10
             timeoutSeconds: 3
