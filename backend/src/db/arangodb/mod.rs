@@ -80,6 +80,7 @@ pub struct ArangoDb {
     pub system_events: Collection<ReqwestClient>,
     pub crds: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
+    pub project_secrets: Collection<ReqwestClient>,
 }
 
 // ---------------------------------------------------------------------------
@@ -150,6 +151,7 @@ impl ArangoDb {
             system_events: handles.system_events,
             crds: handles.crds,
             ticket_groups: handles.ticket_groups,
+            project_secrets: handles.project_secrets,
         };
 
         instance.seed_permissions().await?;
@@ -189,6 +191,7 @@ impl ArangoDb {
             system_events: handles.system_events,
             crds: handles.crds,
             ticket_groups: handles.ticket_groups,
+            project_secrets: handles.project_secrets,
         })
     }
 
@@ -225,6 +228,7 @@ impl ArangoDb {
             system_events: handles.system_events,
             crds: handles.crds,
             ticket_groups: handles.ticket_groups,
+            project_secrets: handles.project_secrets,
         })
     }
 

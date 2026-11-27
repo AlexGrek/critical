@@ -249,7 +249,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "password": &config.root_password,
         });
         inject_create_defaults(&mut body, "u_root");
-        let ctrl = controllers::Controller::new(db.clone());
+        let ctrl = controllers::Controller::new(db.clone(), config.project_secrets_key.clone());
         let doc = ctrl.for_kind("users").to_internal(body, &auth)?;
         db.generic_create("users", doc).await?;
         info!("Root account created (username: root)");

@@ -202,6 +202,9 @@ async fn access_check(
     id: &str,
     project: Option<&str>,
 ) -> Result<Json<Value>, AppError> {
+    super::gitops::validate_kind(kind)?;
+    let ctrl = state.controller.for_kind(kind);
+    let scope = ctrl.project_acl_scope();
     let principals = state
         .get_cached_principals(user_id)
         .await
@@ -217,11 +220,20 @@ async fn access_check(
         .iter()
         .any(|p| p == super_permissions::ADM_GODMODE);
 
-    let doc = state
-        .db
-        .generic_get(kind, id)
-        .await
-        .map_err(AppError::Internal)?;
+    let project_doc = if scope.is_some() {
+        let project = project.ok_or_else(|| AppError::not_found("not found"))?;
+        Some(state.db.generic_get("projects", project).await?
+            .ok_or_else(|| AppError::not_found("not found"))?)
+    } else {
+        None
+    };
+    let doc = match (scope, project) {
+        (Some(_), Some(project)) => {
+            let key = ctrl.scoped_db_key(project, id);
+            state.db.generic_get_scoped(kind, project, &key).await?
+        }
+        _ => state.db.generic_get(kind, id).await?,
+    };
 
     // Resource missing — always 404, even for godmode, to keep semantics clean.
     let doc = doc.ok_or_else(|| AppError::not_found("not found"))?;
@@ -239,7 +251,9 @@ async fn access_check(
     let resource_acl = parse_acl(&doc).unwrap_or_default();
 
     // For project-scoped resources with an empty ACL, fall back to the project's ACL.
-    let effective_acl = if resource_acl.list.is_empty() {
+    let effective_acl = if let Some(project_doc) = project_doc {
+        parse_acl(&project_doc).unwrap_or_default()
+    } else if resource_acl.list.is_empty() {
         if let Some(proj_id) = project {
             state
                 .db
@@ -259,6 +273,10 @@ async fn access_check(
     let effective_bits = effective_acl
         .list
         .iter()
+        .filter(|entry| match (scope, entry.scope.as_deref()) {
+            (Some(scope), Some(entry_scope)) => entry_scope == "*" || entry_scope == scope,
+            _ => true,
+        })
         .filter(|entry| entry.principals.iter().any(|p| principals.contains(p)))
         .fold(Permissions::NONE, |acc, entry| acc | entry.permissions);
 

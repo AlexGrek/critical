@@ -76,6 +76,7 @@ pub async fn list_scoped_objects(
             &principals,
             ctrl.read_permission_bits(),
             super_bypass,
+            ctrl.project_acl_scope(),
             ctrl.list_projection_fields(),
             query.limit,
             query.cursor.as_deref(),
@@ -171,11 +172,8 @@ pub async fn create_scoped_object(
         resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
 
     if !super_bypass {
-        // For creation, check project-level CREATE permission (no scope filtering)
         let project_acl = parse_acl(&project_doc).ok();
-        let has_create = project_acl.as_ref().map_or(false, |acl| {
-            acl.check_permission(&principals, Permissions::CREATE)
-        });
+        let has_create = ctrl.check_project_acl(project_acl.as_ref(), &principals, Permissions::CREATE);
         if !has_create {
             return Err(AppError::not_found(format!("{}/{}", kind, id)));
         }
@@ -215,7 +213,10 @@ pub async fn create_scoped_object(
 
     ctrl.after_create(&final_key, &user_id, &state.db).await?;
 
-    state.events.entity_lifecycle(EventPriority::Lifecycle, &user_id, &format!("{}/{}", kind, id), "created", None).await;
+    state.events.entity_lifecycle(
+        EventPriority::Lifecycle, &user_id, &format!("{kind}/{id}"), "created",
+        Some(json!({ "action": "created", "project": project_id })),
+    ).await;
 
     Ok((axum::http::StatusCode::CREATED, Json(ctrl.to_external(doc_snapshot))))
 }
@@ -267,6 +268,18 @@ pub async fn update_scoped_object(
             "project".to_string(),
             Value::String(project_id.clone()),
         );
+        if ctrl.project_acl_scope().is_some() {
+            if let Some(hash) = obj.get("hash_code").and_then(Value::as_str) {
+                if existing.get("hash_code").and_then(Value::as_str) != Some(hash) {
+                    return Err(AppError::conflict(format!("{kind}/{id} was modified since last read")));
+                }
+            }
+            let mut audit = existing.get("state").filter(|state| state.is_object())
+                .cloned().unwrap_or_else(|| json!({}));
+            audit["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
+            audit["updated_by"] = json!(user_id);
+            obj.insert("state".to_string(), audit);
+        }
     }
 
     let mut doc = ctrl.to_internal(body, &state.auth)?;
@@ -275,22 +288,27 @@ pub async fn update_scoped_object(
         obj.insert("hash_code".to_string(), json!(hash));
     }
     let doc_snapshot = doc.clone();
-    state
-        .db
-        .generic_update(&kind, &db_key, doc)
-        .await
+    let result = if ctrl.project_acl_scope().is_some() {
+        state.db.generic_update_at_revision(&kind, &db_key, &existing, doc).await
+    } else {
+        state.db.generic_update(&kind, &db_key, doc).await.map_err(AppError::Internal)
+    };
+    result
         .map_err(|e| {
             let msg = e.to_string();
             if msg.contains("document not found") {
                 AppError::not_found(format!("{}/{}", kind, id))
             } else {
-                AppError::Internal(e)
+                e
             }
         })?;
 
     ctrl.after_update(&db_key, &state.db).await?;
 
-    state.events.entity_lifecycle(EventPriority::Note, &user_id, &format!("{}/{}", kind, id), "updated", None).await;
+    state.events.entity_lifecycle(
+        EventPriority::Note, &user_id, &format!("{kind}/{id}"), "updated",
+        Some(json!({ "action": "updated", "project": project_id })),
+    ).await;
 
     Ok(Json(ctrl.to_external(doc_snapshot)))
 }
@@ -301,7 +319,7 @@ pub async fn upsert_scoped_object(
     Path((project_id, kind, id)): Path<(String, String, String)>,
     State(state): State<Arc<AppState>>,
     Json(mut body): Json<Value>,
-) -> Result<impl IntoResponse, AppError> {
+) -> Result<axum::response::Response, AppError> {
     log::debug!(
         "[HANDLER] upsert_scoped_object: user={}, project={}, kind={}, id={}",
         user_id,
@@ -332,6 +350,18 @@ pub async fn upsert_scoped_object(
         .generic_get_scoped(&kind, &project_id, &db_key)
         .await?;
     let is_update = existing.is_some();
+    if ctrl.project_acl_scope().is_some() {
+        // Use separate authorized writes so a racing creation cannot turn a
+        // CREATE grant into a replacement of a document requiring MODIFY.
+        if is_update {
+            return Ok(update_scoped_object(
+                AuthenticatedUser(user_id), Path((project_id, kind, id)), State(state), Json(body),
+            ).await?.into_response());
+        }
+        return Ok(create_scoped_object(
+            AuthenticatedUser(user_id), Path((project_id, kind)), State(state), Json(body),
+        ).await?.into_response());
+    }
 
     let (principals, super_bypass) =
         resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
@@ -356,9 +386,7 @@ pub async fn upsert_scoped_object(
         } else {
             // For creation, check project-level CREATE permission
             let project_acl = parse_acl(&project_doc).ok();
-            let has_create = project_acl.as_ref().map_or(false, |acl| {
-                acl.check_permission(&principals, Permissions::CREATE)
-            });
+            let has_create = ctrl.check_project_acl(project_acl.as_ref(), &principals, Permissions::CREATE);
             if !has_create {
                 log::debug!(
                     "[HANDLER] upsert_scoped_object: CREATE denied for user={}, project={}, kind={}, id={}",
@@ -405,10 +433,13 @@ pub async fn upsert_scoped_object(
 
     let action = if is_update { "updated" } else { "created" };
     let priority = if is_update { EventPriority::Note } else { EventPriority::Lifecycle };
-    state.events.entity_lifecycle(priority, &user_id, &format!("{}/{}", kind, id), action, None).await;
+    state.events.entity_lifecycle(
+        priority, &user_id, &format!("{kind}/{id}"), action,
+        Some(json!({ "action": action, "project": project_id })),
+    ).await;
 
     let status = if is_update { axum::http::StatusCode::OK } else { axum::http::StatusCode::CREATED };
-    Ok((status, Json(ctrl.to_external(doc_snapshot))))
+    Ok((status, Json(ctrl.to_external(doc_snapshot))).into_response())
 }
 
 /// DELETE /v1/projects/{project}/{kind}/{id}
@@ -465,7 +496,10 @@ pub async fn delete_scoped_object(
 
     ctrl.after_delete(&db_key, &state.db).await?;
 
-    state.events.entity_lifecycle(EventPriority::Lifecycle, &user_id, &format!("{}/{}", kind, id), "deleted", None).await;
+    state.events.entity_lifecycle(
+        EventPriority::Lifecycle, &user_id, &format!("{kind}/{id}"), "deleted",
+        Some(json!({ "action": "deleted", "project": project_id })),
+    ).await;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

@@ -235,6 +235,7 @@ impl ArangoDb {
         principals: &[String],
         required_perm: u8,
         super_bypass: bool,
+        project_acl_scope: Option<&str>,
         fields: Option<&[&str]>,
         limit: Option<u32>,
         cursor: Option<&str>,
@@ -250,6 +251,7 @@ impl ArangoDb {
         let mut vars = std::collections::HashMap::from([
             ("@col", Value::String(collection.to_string())),
             ("project_id", Value::String(project_id.to_string())),
+            ("project_acl_scope", json!(project_acl_scope)),
             ("principals", serde_json::to_value(principals)?),
             ("required_perm", json!(required_perm)),
             ("super_bypass", Value::Bool(super_bypass)),
@@ -276,13 +278,14 @@ impl ArangoDb {
                 FILTER doc.deletion == null
                 {cursor_filter}
 
-                LET effective_acl = LENGTH(doc.acl.list || []) > 0
+                LET effective_acl = @project_acl_scope == null AND LENGTH(doc.acl.list || []) > 0
                     ? (doc.acl.list || [])
                     : project_acl
 
                 LET acl_pass = @super_bypass OR (
                     LENGTH(
                         FOR entry IN effective_acl
+                            FILTER @project_acl_scope == null OR entry.scope IN [null, "*", @project_acl_scope]
                             FILTER BIT_AND(entry.permissions, @required_perm) == @required_perm
                             FILTER LENGTH(INTERSECTION(entry.principals, @principals)) > 0
                             LIMIT 1
@@ -426,6 +429,36 @@ impl ArangoDb {
             return Err(anyhow!("document not found: {}/{}", collection, key));
         }
         log::debug!("[db:gitops] generic_update OK: collection={collection} key={key}");
+        Ok(())
+    }
+
+    pub async fn generic_update_at_revision(
+        &self,
+        collection: &str,
+        key: &str,
+        existing: &Value,
+        doc: Value,
+    ) -> Result<(), crate::error::AppError> {
+        use crate::error::AppError;
+
+        let query = r#"
+            UPDATE { _key: @key, _rev: @rev } WITH @doc IN @@col
+            OPTIONS { ignoreRevs: false }
+        "#;
+        let vars = std::collections::HashMap::from([
+            ("@col", json!(collection)),
+            ("key", json!(key)),
+            ("rev", existing["_rev"].clone()),
+            ("doc", doc),
+        ]);
+        self.aql::<Value>(query, vars).await.map_err(|error| {
+            let message = error.to_string();
+            if message.contains("conflict") || message.contains("1200") {
+                AppError::conflict(format!("{collection}/{key} was modified since last read"))
+            } else {
+                AppError::Internal(error)
+            }
+        })?;
         Ok(())
     }
 

@@ -26,6 +26,7 @@ services:
       DB_USER: root
       DB_PASSWORD: ${DB_PASSWORD:-changeme}
       JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      PROJECT_SECRETS_KEY: ${PROJECT_SECRETS_KEY:-}
       ROOT_PASSWORD: ${ROOT_PASSWORD:-changeme}
       PORT: "3069"
       HOST: "0.0.0.0"

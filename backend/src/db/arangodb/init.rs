@@ -29,6 +29,7 @@ const VERTEX_COLLECTIONS: &[&str] = &[
     "system_events",
     "crds",
     "ticketgroups",
+    "secrets",
 ];
 
 /// Edge collections created at startup.
@@ -48,6 +49,7 @@ pub const WRITE_COLLECTIONS: &[&str] = &[
     "resource_events",
     "crds",
     "ticketgroups",
+    "secrets",
 ];
 
 /// Cached collection handles opened from a database.
@@ -67,6 +69,7 @@ pub struct CollectionHandles {
     pub system_events: Collection<ReqwestClient>,
     pub crds: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
+    pub project_secrets: Collection<ReqwestClient>,
 }
 
 /// Obtain the database, creating it if it does not exist.
@@ -143,6 +146,11 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
 
+    let project_secrets = db
+        .collection("secrets")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+
     Ok(CollectionHandles {
         users,
         groups,
@@ -159,6 +167,7 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         system_events,
         crds,
         ticket_groups,
+        project_secrets,
     })
 }
 
@@ -220,7 +229,7 @@ async fn create_persistent_index(
 /// **Project-scoped collections** — composite index on `["project", "deletion"]`
 /// lets ArangoDB satisfy `FILTER doc.project == @id AND doc.deletion == null`
 /// without a full collection scan.  Add an entry here whenever a new scoped
-/// collection is introduced.  Current scoped collections: `ticketgroups`.
+/// collection is introduced.  Current scoped collections: `ticketgroups` and `secrets`.
 ///
 /// **`memberships`** — edge collection filtered by `group`, `principal`, and
 /// `deletion` in various queries; composite `["group", "deletion"]` covers the
@@ -243,6 +252,7 @@ pub async fn ensure_indexes(
     // Indexes for project-scoped collections: composite filter on project + deletion.
     // Add new scoped collections here as they are introduced.
     create_persistent_index(base_url, db_name, user, password, "ticketgroups", &["project", "deletion"]).await?;
+    create_persistent_index(base_url, db_name, user, password, "secrets", &["project", "deletion"]).await?;
 
     // memberships: most queries filter by group (+ deletion); principal-first lookups also common.
     create_persistent_index(base_url, db_name, user, password, "memberships", &["group", "deletion"]).await?;

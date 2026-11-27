@@ -102,6 +102,34 @@ Same `?limit` / `?cursor` query params as global list.
 
 ---
 
+### Project secrets
+
+`/v1/projects/{project}/secrets` supports list and create. Append `/{id}` for fetch, replace with PUT, upsert with POST, or delete. IDs are case-sensitive, project-local, and contain 1–96 ASCII letters, digits, underscores, or hyphens. Deletion leaves the ID reserved.
+
+Create with a project-local ID and an Agent V2 shell credential.
+
+```json
+{
+  "id": "deploy-token",
+  "credential": { "name": "DEPLOY_TOKEN", "type": "agent_env", "from": "RELEASE_TOKEN" }
+}
+```
+
+Every credential accepts `as` (`env` by default, or `file`) and `mask` (`true` by default). The source fields depend on its type.
+
+| Type | Source fields |
+| ---- | ------------- |
+| `value` | `value`, a string |
+| `map` | `values`, a nonempty object mapping environment variable names to strings |
+| `login_password` | `login`, `password`, optional `login_var` and `password_var` (default to `NAME_LOGIN` and `NAME_PASSWORD`) |
+| `agent_env` | Optional `from` (defaults to `name`) |
+| `agent_file` | `path` on the agent |
+| `agent_cmd` | `command` on the agent, optional integer `timeout_secs` (Agent V2 defaults to 30 seconds and clamps to 1–300 seconds) |
+
+The API returns `id`, `project`, `name`, `type`, `as`, `mask`, `state`, and `hash_code`. Credential source fields are encrypted and write-only. Replace the entire `credential` and optionally send the last `hash_code` to detect a conflicting change with `409`.
+
+Unscoped project ACLs and grants scoped to `*` or `secrets` apply. `READ` grants list and fetch, `CREATE` grants creation, and `MODIFY` grants replacement and deletion. Godmode bypasses the ACL. Critical stores agent-side source definitions for later use by pipelines.
+
 ## Principal Resolution
 
 ```
@@ -679,6 +707,7 @@ JWT middleware applied to all `/v1/*` routes.
 | `repo_credentials`   | `rc_`    |                           |
 | `crds`               | *(none)* | No ACL                    |
 | `ticketgroups`       | `tg_`    | Project-scoped            |
+| `secrets`            | *(none)* | Project-scoped, encrypted credential |
 | `permissions`        | *(none)* | Super-permissions store   |
 | `resource_history`   |          | Immutable snapshots       |
 | `resource_events`    |          | Per-resource events       |
@@ -739,6 +768,7 @@ Environment variables (loaded from `backend/.env`):
 | `PORT`                 | `3742`         | Server port                                 |
 | `HOST`                 | `0.0.0.0`      | Bind address                                |
 | `JWT_SECRET`           | *(required)*   | JWT signing secret                          |
+| `PROJECT_SECRETS_KEY`  | *(unset)*      | Base64-encoded 32-byte key required for project secret writes |
 | `JWT_LIFETIME_SECS`    | *(see config)* | JWT token lifetime in seconds               |
 | `CLIENT_API_KEYS`      | *(optional)*   | Comma-separated API keys                    |
 | `OBJECT_STORE_BACKEND` | *(optional)*   | `local` / `s3` / `webdav`                   |

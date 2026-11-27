@@ -39,6 +39,7 @@ import { formatDate, cn, nameToId } from "~/lib/utils";
 import { useState, useMemo, useCallback, useRef } from "react";
 import { resolvePrincipalsClient } from "~/lib/principals";
 import type { PrincipalMap } from "~/lib/principals";
+import { ProjectSecrets } from "~/components/ProjectSecrets";
 
 // ---------------------------------------------------------------------------
 // API types
@@ -183,6 +184,7 @@ export default function ProjectPage() {
   const AVAILABLE_FEATURES = [
     { id: "tickets", name: "Tickets", description: "Issue tracking and ticket management" },
     { id: "pipelines", name: "Pipelines", description: "CI/CD pipeline management" },
+    { id: "secrets", name: "Secrets", description: "Manage credentials for OffloadMQ Agent V2" },
   ];
 
   const handleToggleFeature = async (featureId: string) => {
@@ -570,7 +572,7 @@ export default function ProjectPage() {
                   value={service}
                   data-testid={`project-tab-${service}`}
                 >
-                  {service}
+                  {service === "secrets" ? "Secrets" : service}
                 </Tabs.Trigger>
               ))}
             </Tabs.List>
@@ -1190,6 +1192,8 @@ export default function ProjectPage() {
                     </Paragraph>
                   </CardContent>
                 </Card>
+              ) : service === "secrets" ? (
+                <ProjectSecrets key={project.id} projectId={project.id} />
               ) : (
                 <Card className="w-full py-12">
                   <div className="flex flex-col items-center gap-4 px-8">

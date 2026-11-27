@@ -46,7 +46,10 @@ Set in shell or `.env` file next to `docker-compose.yml`:
 | `DB_PASSWORD` | `changeme` | ArangoDB root password |
 | `DB_NAME` | `critical` | Database name |
 | `JWT_SECRET` | `change-me-in-production` | JWT signing secret |
+| `PROJECT_SECRETS_KEY` | *(unset)* | Encryption key for project credentials |
 | `ROOT_PASSWORD` | `changeme` | Default root user password |
+
+Set `PROJECT_SECRETS_KEY` to a persistent base64-encoded 32-byte key to enable project secret writes. Generate one with `openssl rand -base64 32`. API replicas serving the same database must use the same key. Keep a backup of the key with your database recovery material.
 
 ### Images
 
@@ -119,6 +122,8 @@ ingress:
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
 ```
+
+For project secrets on Kubernetes, set `secrets.projectSecretsKey` or add `PROJECT_SECRETS_KEY` to the Secret referenced by `existingSecret`.
 
 ### Environment Overlays
 

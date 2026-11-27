@@ -34,13 +34,14 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: AppConfig, auth: Auth, database: Arc<ArangoDb>, cache: Arc<CacheStore>, offloadmq: Option<OffloadClient>, objectstore: Option<ObjectStoreService>, events: Arc<EventLogger>) -> Self {
+        let controller = Controller::new(database.clone(), config.project_secrets_key.clone());
         Self {
             config: Arc::new(config),
             auth: Arc::new(auth),
             db: database.clone(),
             cache,
             runtime_config: Arc::new(AppConfig::runtime_from_env().unwrap_or_default()),
-            controller: Arc::new(Controller::new(database.clone())),
+            controller: Arc::new(controller),
             offloadmq: Arc::new(offloadmq),
             objectstore: Arc::new(objectstore),
             events,

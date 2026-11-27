@@ -138,6 +138,29 @@ id: g_design
 name: Design
 ```
 
+### Project secrets
+
+Use the project flag to read metadata or delete a secret.
+
+```bash
+cr1t secrets -p myproject list
+cr1t secrets -p myproject get deploy-token -o json
+cr1t secrets -p myproject describe deploy-token
+cr1t secrets -p myproject delete deploy-token
+```
+
+Create or replace a credential with `cr1t apply` using YAML on stdin or a file. Pass the complete `credential` on each write. For inline credentials, keep the YAML containing values out of source control.
+
+```yaml
+kind: secret
+project: myproject
+id: deploy-token
+credential:
+  name: DEPLOY_TOKEN
+  type: agent_env
+  from: RELEASE_TOKEN
+```
+
 ### `cr1t debug events`
 
 Show recent events from the event log (requires godmode permissions).

@@ -1083,3 +1083,44 @@ fn test_apply_creates_ticketgroup() {
     delete_ticket_group(&admin_token, &project_id, &format!("tg_{}", tg_id));
     delete_project(&admin_token, &project_id);
 }
+
+#[test]
+#[ignore]
+fn test_project_secret_cli_lifecycle() {
+    let home = TempDir::new().unwrap();
+    let token = login_user("root", "changeme");
+    let project = format!("secret_cli_{}", &unique_user()[8..]);
+    create_project(&token, &project, "Secret CLI Project");
+    write_context(&home, &token);
+
+    let yaml = format!(
+        "kind: secret\nproject: {project}\nid: deploy-token\ncredential:\n  name: DEPLOY_TOKEN\n  type: value\n  value: dummy-cli-secret\n"
+    );
+    cr1t_cmd(&home)
+        .arg("apply")
+        .write_stdin(yaml)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("secret/deploy-token applied"))
+        .stdout(predicate::str::contains("dummy-cli-secret").not());
+
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "get", "deploy-token", "-o", "json"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("DEPLOY_TOKEN"))
+        .stdout(predicate::str::contains("dummy-cli-secret").not());
+
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "delete", "deploy-token"])
+        .assert()
+        .success();
+
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No secrets found"));
+
+    delete_project(&token, &project);
+}

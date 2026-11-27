@@ -42,6 +42,7 @@ fn headers_for(kind: &str) -> &'static [&'static str] {
         "users" => &["NAME", "ID", "JOB_TITLE"],
         "memberships" => &["ID", "PRINCIPAL", "GROUP"],
         "ticketgroups" => &["ID", "NAME", "TYPES", "PROJECT"],
+        "secrets" => &["ID", "NAME", "TYPE", "AS"],
         _ => &["ID", "NAME"],
     }
 }
@@ -62,6 +63,12 @@ fn extract_row(kind: &str, item: &Value) -> Vec<String> {
             field(item, "id"),
             field(item, "principal"),
             field(item, "group"),
+        ],
+        "secrets" => vec![
+            field(item, "id"),
+            field(item, "name"),
+            field(item, "type"),
+            field(item, "as"),
         ],
         "ticketgroups" => {
             let type_count = item
@@ -260,7 +267,7 @@ pub async fn describe_resource(kind: &str, id: &str) -> Result<()> {
 
 // ─── scoped (project-namespaced) helpers ─────────────────────────────────────
 
-async fn list_scoped_impl(project: &str, api_kind: &str, fmt: OutputFormat) -> Result<()> {
+pub(crate) async fn list_scoped_impl(project: &str, api_kind: &str, fmt: OutputFormat) -> Result<()> {
     let ctx = context::require_current()?;
     let response = api::list_scoped_kind(&ctx.url, &ctx.token, project, api_kind).await?;
 
@@ -295,7 +302,7 @@ async fn list_scoped_impl(project: &str, api_kind: &str, fmt: OutputFormat) -> R
     Ok(())
 }
 
-async fn get_scoped_impl(project: &str, api_kind: &str, id: &str, fmt: OutputFormat) -> Result<()> {
+pub(crate) async fn get_scoped_impl(project: &str, api_kind: &str, id: &str, fmt: OutputFormat) -> Result<()> {
     let ctx = context::require_current()?;
     let response = api::get_scoped_kind(&ctx.url, &ctx.token, project, api_kind, id).await?;
 
@@ -317,7 +324,7 @@ async fn get_scoped_impl(project: &str, api_kind: &str, id: &str, fmt: OutputFor
     Ok(())
 }
 
-async fn describe_scoped_impl(project: &str, api_kind: &str, id: &str) -> Result<()> {
+pub(crate) async fn describe_scoped_impl(project: &str, api_kind: &str, id: &str) -> Result<()> {
     let singular = to_singular_kind(api_kind).to_string();
     let ctx = context::require_current()?;
     let mut response = api::get_scoped_kind(&ctx.url, &ctx.token, project, api_kind, id).await?;

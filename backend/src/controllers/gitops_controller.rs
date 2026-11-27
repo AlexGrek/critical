@@ -89,6 +89,24 @@ pub trait KindController: Send + Sync {
         false
     }
 
+    /// When set, the parent project's ACL is authoritative, with entries filtered
+    /// to this scope. These resources are accessible only through project routes.
+    fn project_acl_scope(&self) -> Option<&'static str> {
+        None
+    }
+
+    fn check_project_acl(
+        &self,
+        project_acl: Option<&AccessControlStore>,
+        principals: &[String],
+        required: Permissions,
+    ) -> bool {
+        project_acl.is_some_and(|acl| match self.project_acl_scope() {
+            Some(scope) => acl.check_permission_scoped(principals, required, scope),
+            None => acl.check_permission(principals, required),
+        })
+    }
+
     /// Super-permission that short-circuits ACL checks for this kind.
     /// Return `None` to indicate no super-permission bypass (fully permissive for list).
     fn super_permission(&self) -> Option<&str> {
@@ -137,6 +155,9 @@ pub trait KindController: Send + Sync {
         required: Permissions,
         project_acl: Option<&AccessControlStore>,
     ) -> bool {
+        if self.project_acl_scope().is_some() {
+            return self.check_project_acl(project_acl, principals, required);
+        }
         // Check resource's own ACL first
         if let Ok(acl) = parse_acl(doc) {
             if !acl.list.is_empty() {
@@ -144,10 +165,7 @@ pub trait KindController: Send + Sync {
             }
         }
         // Fallback to full project ACL — no scope filtering
-        if let Some(proj_acl) = project_acl {
-            return proj_acl.check_permission(principals, required);
-        }
-        false
+        self.check_project_acl(project_acl, principals, required)
     }
 }
 

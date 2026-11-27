@@ -21,7 +21,7 @@ pub fn to_singular_kind(kind: &str) -> &str {
 
 /// Resource kinds that are project-scoped (accessed via /v1/projects/{project}/{kind}).
 /// These kinds cannot be listed/fetched via the global /v1/global/{kind} endpoint.
-const SCOPED_KINDS: &[&str] = &["ticketgroups"];
+const SCOPED_KINDS: &[&str] = &["ticketgroups", "secrets"];
 
 /// Returns true if `kind` (plural form) is a project-scoped resource.
 pub fn is_scoped_kind(kind: &str) -> bool {
@@ -154,6 +154,19 @@ pub async fn apply_scoped_object(base_url: &str, token: &str, project: &str, kin
     post_authenticated(&url, token, body).await
 }
 
+pub async fn delete_scoped_object(base_url: &str, token: &str, project: &str, kind: &str, id: &str) -> Result<()> {
+    let url = format!("{}/api/v1/projects/{}/{}/{}", base_url.trim_end_matches('/'), project, kind, id);
+    let response = reqwest::Client::new().delete(url).bearer_auth(token).send().await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    match response.json::<ApiErrorBody>().await {
+        Ok(body) => bail!("{} ({})", body.error.message, status),
+        Err(_) => bail!("request failed with status {}", status),
+    }
+}
+
 /// Fetch event log from the debug endpoint (requires godmode).
 pub async fn debug_events(base_url: &str, token: &str) -> Result<Value> {
     let url = format!("{}/api/v1/debug/events", base_url.trim_end_matches('/'));
@@ -207,6 +220,7 @@ mod tests {
     #[test]
     fn scoped_kind_detection() {
         assert!(is_scoped_kind("ticketgroups"));
+        assert!(is_scoped_kind("secrets"));
         assert!(!is_scoped_kind("groups"));
         assert!(!is_scoped_kind("users"));
         assert!(!is_scoped_kind("projects"));

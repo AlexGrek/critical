@@ -13,6 +13,7 @@ pub struct RuntimeConfig {
 #[derive(Clone, Debug)]
 pub struct AppConfig {
     pub jwt_secret: String,
+    pub project_secrets_key: Option<std::sync::Arc<ring::aead::LessSafeKey>>,
     pub database_connection_string: String,
     pub database_name: String,
     pub database_user: String,
@@ -53,6 +54,15 @@ impl AppConfig {
 
         let jwt_secret = env::var("JWT_SECRET")
             .unwrap_or_else(|_| "default_jwt_secret_change_in_production".to_string());
+        let project_secrets_key = match env::var("PROJECT_SECRETS_KEY") {
+            Ok(value) if !value.is_empty() => {
+                Some(std::sync::Arc::new(
+                    crate::controllers::project_secret_controller::parse_key(&value)?,
+                ))
+            }
+            Ok(_) | Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(error.into()),
+        };
 
         let database_connection_string =
             env::var("DB_CONNECTION_STRING").unwrap_or_else(|_| "./data".to_string());
@@ -110,6 +120,7 @@ impl AppConfig {
 
         Ok(Self {
             jwt_secret,
+            project_secrets_key,
             database_connection_string,
             database_name,
             database_user,

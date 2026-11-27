@@ -105,11 +105,39 @@ enum Commands {
         action: TicketGroupsAction,
     },
 
+    /// Manage project secrets
+    Secrets {
+        /// Project ID
+        #[arg(short = 'p', long)]
+        project: String,
+        #[command(subcommand)]
+        action: SecretsAction,
+    },
+
     /// Debug and introspection commands (requires godmode)
     Debug {
         #[command(subcommand)]
         action: DebugAction,
     },
+}
+
+#[derive(Subcommand)]
+enum SecretsAction {
+    /// List secret metadata
+    List {
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Get one secret's metadata
+    Get {
+        id: String,
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Describe a secret in YAML
+    Describe { id: String },
+    /// Delete a secret
+    Delete { id: String },
 }
 
 #[derive(Subcommand)]
@@ -233,6 +261,21 @@ async fn main() {
             TicketGroupsAction::Describe { project, id } => {
                 commands::gitops::describe_ticket_group(&project, &id).await
             }
+        },
+        Commands::Secrets { project, action } => match action {
+            SecretsAction::List { output } => {
+                commands::gitops::list_scoped_impl(&project, "secrets", output).await
+            }
+            SecretsAction::Get { id, output } => {
+                commands::gitops::get_scoped_impl(&project, "secrets", &id, output).await
+            }
+            SecretsAction::Describe { id } => {
+                commands::gitops::describe_scoped_impl(&project, "secrets", &id).await
+            }
+            SecretsAction::Delete { id } => match context::require_current() {
+                Ok(ctx) => api::delete_scoped_object(&ctx.url, &ctx.token, &project, "secrets", &id).await,
+                Err(error) => Err(error),
+            },
         },
         Commands::Debug { action } => match action {
             DebugAction::Events { output } => commands::debug::events(output).await,

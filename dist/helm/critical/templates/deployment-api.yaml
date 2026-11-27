@@ -61,6 +61,12 @@ spec:
                 secretKeyRef:
                   name: {{ include "critical.secretName" . }}
                   key: JWT_SECRET
+            - name: PROJECT_SECRETS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "critical.secretName" . }}
+                  key: PROJECT_SECRETS_KEY
+                  optional: true
             - name: ROOT_PASSWORD
               valueFrom:
                 secretKeyRef:

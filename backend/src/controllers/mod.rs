@@ -10,12 +10,14 @@ pub mod project_controller;
 pub mod repo_credential_controller;
 pub mod crd_controller;
 pub mod ticket_group_controller;
+pub mod project_secret_controller;
 
 use crd_controller::CrdController;
 use gitops_controller::{DefaultKindController, GitopsController, KindController};
 use group_controller::GroupController;
 use membership_controller::MembershipController;
 use project_controller::ProjectController;
+use project_secret_controller::ProjectSecretController;
 use repo_credential_controller::RepoCredentialController;
 use ticket_group_controller::TicketGroupController;
 use user_controller::UserController;
@@ -29,11 +31,12 @@ pub struct Controller {
     pub repo_credential: RepoCredentialController,
     pub crd: CrdController,
     pub ticket_group: TicketGroupController,
+    pub project_secret: ProjectSecretController,
     default: DefaultKindController,
 }
 
 impl Controller {
-    pub fn new(db: Arc<ArangoDb>) -> Self {
+    pub fn new(db: Arc<ArangoDb>, project_secrets_key: Option<Arc<ring::aead::LessSafeKey>>) -> Self {
         Self {
             user: UserController::new(db.clone()),
             group: GroupController::new(db.clone()),
@@ -43,6 +46,7 @@ impl Controller {
             repo_credential: RepoCredentialController::new(db.clone()),
             crd: CrdController::new(db.clone()),
             ticket_group: TicketGroupController::new(db.clone()),
+            project_secret: ProjectSecretController::new(project_secrets_key),
             default: DefaultKindController,
         }
     }
@@ -57,6 +61,7 @@ impl Controller {
             "repo_credentials" => &self.repo_credential,
             "crds" => &self.crd,
             "ticketgroups" => &self.ticket_group,
+            "secrets" => &self.project_secret,
             _ => &self.default,
         }
     }

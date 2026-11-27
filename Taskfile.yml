@@ -686,6 +686,8 @@ tasks:
       cargo build --bin axum-api
       BACKEND_LOG=$(mktemp /tmp/axum-api-XXXXXX)
       echo ">>> Backend log: $BACKEND_LOG"
+      # Each disposable test database has a matching ephemeral encryption key.
+      export PROJECT_SECRETS_KEY="${PROJECT_SECRETS_KEY:-$(openssl rand -base64 32)}"
       # `exec` matters: without it the subshell stays alive as axum-api's parent,
       # $! is the subshell PID, and cleanup kills the wrapper while the backend
       # survives as an orphan still holding port {{.BACKEND_PORT}}.

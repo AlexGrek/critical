@@ -34,6 +34,9 @@ pub fn validate_kind(kind: &str) -> Result<(), AppError> {
     if kind.is_empty() {
         return Err(AppError::bad_request("kind must not be empty"));
     }
+    if kind.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(AppError::bad_request("kind must be a collection name, not a numeric ID"));
+    }
     if !kind
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -41,6 +44,14 @@ pub fn validate_kind(kind: &str) -> Result<(), AppError> {
         return Err(AppError::bad_request(
             "kind must contain only alphanumeric characters and underscores",
         ));
+    }
+    Ok(())
+}
+
+fn validate_global_kind(state: &AppState, kind: &str) -> Result<(), AppError> {
+    validate_kind(kind)?;
+    if state.controller.for_kind(kind).project_acl_scope().is_some() {
+        return Err(AppError::not_found(kind));
     }
     Ok(())
 }
@@ -54,7 +65,7 @@ pub async fn list_objects(
     Query(query): Query<ListQuery>,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
     state.db.ensure_collection(&kind).await?;
 
     let ctrl = state.controller.for_kind(&kind);
@@ -116,7 +127,7 @@ pub async fn create_object(
     Json(mut body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
     log::debug!("[HANDLER] create_object: user={}, kind={}", user_id, kind);
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
 
     // Read the raw id for the auth check — to_internal hasn't run yet so the
     // id may not have its kind prefix (e.g. "qqq" before becoming "g_qqq").
@@ -197,7 +208,7 @@ pub async fn get_object(
     Query(params): Query<GetObjectQuery>,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
 
     let ctrl = state.controller.for_kind(&kind);
     let doc = state.db.generic_get(&kind, &id).await?;
@@ -228,7 +239,7 @@ pub async fn upsert_object(
     State(state): State<Arc<AppState>>,
     Json(mut body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
 
     if let Some(obj) = body.as_object_mut() {
         obj.insert("id".to_string(), Value::String(id.clone()));
@@ -319,7 +330,7 @@ pub async fn update_object(
     State(state): State<Arc<AppState>>,
     Json(mut body): Json<Value>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
 
     if let Some(obj) = body.as_object_mut() {
         obj.insert("id".to_string(), Value::String(id.clone()));
@@ -398,7 +409,7 @@ pub async fn delete_object(
     Path((kind, id)): Path<(String, String)>,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
 
     let ctrl = state.controller.for_kind(&kind);
     let existing = state.db.generic_get(&kind, &id).await?;
@@ -440,7 +451,7 @@ pub async fn search_objects(
     Query(query): Query<SearchQuery>,
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, AppError> {
-    validate_kind(&kind)?;
+    validate_global_kind(&state, &kind)?;
     state.db.ensure_collection(&kind).await?;
 
     let startwith = query.startwith.as_deref().unwrap_or("");
