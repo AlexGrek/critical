@@ -4,9 +4,9 @@
 //   cr1t pipelines -p critical run deploy VERIFY --follow   check the rollout afterwards
 //
 // Project secrets used (every project secret reaches every shell call, masked):
-//   DOCKERHUB   login_password  -> DOCKERHUB_LOGIN / DOCKERHUB_PASSWORD (push to grekodocker/*)
-//   KUBE_TOKEN  value           -> token of SA critical-dev/critical-deployer (namespace-scoped)
-//   KUBE_CA     value, as file  -> path to the cluster CA certificate
+//   DOCKERHUB_PASSWORD  value           -> Docker Hub access token for DOCKERHUB_LOGIN (push to grekodocker/*)
+//   KUBE_TOKEN          value           -> token of SA critical-dev/critical-deployer (namespace-scoped)
+//   KUBE_CA             value, as file  -> path to the cluster CA certificate
 //
 // The deploy replaces the API pod that runs this pipeline, and a starting backend fails every
 // run it finds still running. So `deploy` ends right after `helm upgrade` is accepted (no
@@ -19,6 +19,7 @@ const BUILDER = "01M8FA5JP53HTEEPP49ZK827G8" // Linux build box (amd64, docker b
 env({
   KUBE_SERVER: "https://188.245.76.190:6443",
   NS: "critical-dev",
+  DOCKERHUB_LOGIN: "grekodocker", // not secret; masking it would hide every image name in logs
   RELEASE: "critical",
   API_IMAGE: "grekodocker/cr1t-api",
   FRONT_IMAGE: "grekodocker/cr1t-frontend",
@@ -36,7 +37,7 @@ echo "kube identity: $(kubectl auth whoami -o jsonpath='{.status.userInfo.userna
 `
 
 function build() {
-  require_cred("DOCKERHUB")
+  require_cred("DOCKERHUB_PASSWORD")
   checkout()
   bash(`
 TAG=$(git rev-parse --short=7 HEAD)
