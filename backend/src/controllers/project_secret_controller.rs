@@ -162,6 +162,25 @@ fn seal(
     Ok(STANDARD.encode(envelope))
 }
 
+/// Decrypt a `credential_v1` envelope sealed by `seal` for the document `doc_key`.
+pub fn open(key: &LessSafeKey, doc_key: &str, envelope: &str) -> anyhow::Result<AgentCredential> {
+    let invalid = || anyhow::anyhow!("project secret {doc_key} could not be decrypted");
+    let bytes = STANDARD.decode(envelope).map_err(|_| invalid())?;
+    if bytes.len() < NONCE_LEN {
+        return Err(invalid());
+    }
+    let (nonce, ciphertext) = bytes.split_at(NONCE_LEN);
+    let mut ciphertext = ciphertext.to_vec();
+    let plaintext = key
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(nonce).map_err(|_| invalid())?,
+            Aad::from(doc_key.as_bytes()),
+            &mut ciphertext,
+        )
+        .map_err(|_| invalid())?;
+    serde_json::from_slice(plaintext).map_err(|_| invalid())
+}
+
 #[async_trait]
 impl KindController for ProjectSecretController {
     async fn can_read(&self, _: &str, _: Option<&Value>) -> Result<bool, AppError> {
@@ -289,6 +308,11 @@ mod tests {
             Ok::<Value, ring::error::Unspecified>(serde_json::from_slice(plaintext).unwrap())
         };
         assert!(open("project_b:deploy").is_err());
+        assert_eq!(
+            serde_json::to_value(super::open(&key, "project_a:deploy", &envelope).unwrap()).unwrap(),
+            serde_json::to_value(&credential).unwrap()
+        );
+        assert!(super::open(&key, "project_b:deploy", &envelope).is_err());
         assert_eq!(
             open("project_a:deploy").unwrap(),
             serde_json::to_value(&credential).unwrap()

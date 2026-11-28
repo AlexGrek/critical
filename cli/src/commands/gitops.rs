@@ -44,6 +44,8 @@ fn headers_for(kind: &str) -> &'static [&'static str] {
         "tickets" => &["ID", "TITLE", "TYPE", "STATUS", "PRIORITY", "ASSIGNEE"],
         "ticketgroups" => &["ID", "NAME", "TYPES", "PROJECT"],
         "secrets" => &["ID", "NAME", "TYPE", "AS"],
+        "pipelines" => &["ID", "NAME", "SOURCE"],
+        "pipeline_runs" => &["ID", "PIPELINE", "ENTRY", "STATUS", "BRANCH", "CREATED"],
         _ => &["ID", "NAME"],
     }
 }
@@ -70,6 +72,26 @@ fn extract_row(kind: &str, item: &Value) -> Vec<String> {
             field(item, "name"),
             field(item, "type"),
             field(item, "as"),
+        ],
+        "pipelines" => {
+            let source = match item.pointer("/source/type").and_then(Value::as_str) {
+                Some("repo") => format!(
+                    "repo {}:{}",
+                    item.pointer("/source/repository").and_then(Value::as_str).unwrap_or("(default)"),
+                    item.pointer("/source/path").and_then(Value::as_str).unwrap_or("pipelines.js"),
+                ),
+                Some(other) => other.to_string(),
+                None => "-".to_string(),
+            };
+            vec![field(item, "id"), field(item, "name"), source]
+        }
+        "pipeline_runs" => vec![
+            field(item, "id"),
+            field(item, "pipeline"),
+            field(item, "entry"),
+            field(item, "status"),
+            field(item, "branch"),
+            field(item, "created_at"),
         ],
         "tickets" => vec![
             field(item, "id"),
@@ -341,6 +363,11 @@ pub(crate) async fn describe_scoped_impl(project: &str, api_kind: &str, id: &str
     if let Some(obj) = response.as_object_mut() {
         if api_kind == "tickets" {
             for field in ["state", "hash_code", "deletion", "status_category", "workflow"] {
+                obj.remove(field);
+            }
+        }
+        if api_kind == "pipelines" {
+            for field in ["state", "hash_code", "deletion"] {
                 obj.remove(field);
             }
         }

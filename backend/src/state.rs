@@ -13,6 +13,7 @@ use crate::{
     middleware::auth::Auth,
     services::objectstore::ObjectStoreService,
     services::offloadmq::OffloadClient,
+    services::pipelines::PipelineEngine,
 };
 use crit_shared::util_models::super_permissions;
 
@@ -24,7 +25,8 @@ pub struct AppState {
     pub db: Arc<ArangoDb>,
     pub cache: Arc<CacheStore>,
     pub runtime_config: Arc<RuntimeConfig>,
-    pub offloadmq: Arc<Option<OffloadClient>>,
+    pub offloadmq: Option<Arc<OffloadClient>>,
+    pub pipelines: Arc<PipelineEngine>,
     pub objectstore: Arc<Option<ObjectStoreService>>,
     pub events: Arc<EventLogger>,
     /// Limits background image conversion to one task at a time.
@@ -35,6 +37,14 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: AppConfig, auth: Auth, database: Arc<ArangoDb>, cache: Arc<CacheStore>, offloadmq: Option<OffloadClient>, objectstore: Option<ObjectStoreService>, events: Arc<EventLogger>) -> Self {
         let controller = Controller::new(database.clone(), config.project_secrets_key.clone());
+        let offloadmq = offloadmq.map(Arc::new);
+        let pipelines = Arc::new(PipelineEngine::new(
+            database.clone(),
+            offloadmq.clone(),
+            config.project_secrets_key.clone(),
+            events.clone(),
+            config.pipelines.clone(),
+        ));
         Self {
             config: Arc::new(config),
             auth: Arc::new(auth),
@@ -42,7 +52,8 @@ impl AppState {
             cache,
             runtime_config: Arc::new(AppConfig::runtime_from_env().unwrap_or_default()),
             controller: Arc::new(controller),
-            offloadmq: Arc::new(offloadmq),
+            offloadmq,
+            pipelines,
             objectstore: Arc::new(objectstore),
             events,
             image_processing_semaphore: Arc::new(Semaphore::new(1)),

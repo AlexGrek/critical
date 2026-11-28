@@ -88,6 +88,10 @@ See [`docs/development.md`](docs/development.md) for full development and testin
 
 See [`docs/deployment.md`](docs/deployment.md) for Docker Compose, Helm/Kubernetes, and cross-compilation.
 
+### Pipeline execution (OffloadMQ)
+
+Pipelines are JavaScript ([`docs/pipeline-javascript.md`](docs/pipeline-javascript.md)): top-level functions are steps, top-level arrays of them are pipelines. The engine lives in `backend/src/services/pipelines/`; each `run()`/`bash()` call is one OffloadMQ `shell.*` task on a remote agent. Read [`docs/offloadmq-shell-jobs.md`](docs/offloadmq-shell-jobs.md) before working on step dispatch: it covers submit/poll/cancel, files in/out via buckets, and credentials. Test backends (`_with-backend` in the Taskfile) run against a fake OffloadMQ, `backend/itests/fake_offloadmq.py`.
+
 ## Architecture
 
 See [`docs/architecture.md`](docs/architecture.md) for full architecture details.

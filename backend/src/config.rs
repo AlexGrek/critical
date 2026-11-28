@@ -14,6 +14,10 @@ pub struct RuntimeConfig {
 pub struct AppConfig {
     pub jwt_secret: String,
     pub project_secrets_key: Option<std::sync::Arc<ring::aead::LessSafeKey>>,
+    /// OffloadMQ server root and client API key. Pipelines are disabled without both.
+    pub offloadmq_url: Option<String>,
+    pub offloadmq_api_key: Option<String>,
+    pub pipelines: crate::services::pipelines::PipelineSettings,
     pub database_connection_string: String,
     pub database_name: String,
     pub database_user: String,
@@ -115,12 +119,35 @@ impl AppConfig {
             env::var("OBJECT_STORE_KEY").unwrap_or_else(|_| String::new());
         let object_store_secret =
             env::var("OBJECT_STORE_SECRET").unwrap_or_else(|_| String::new());
+        let non_empty = |name: &str| env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let offloadmq_url = non_empty("OFFLOADMQ_URL");
+        let offloadmq_api_key = non_empty("OFFLOADMQ_API_KEY");
+        let number = |name: &str, default: u64| -> Result<u64, Box<dyn std::error::Error>> {
+            match non_empty(name) {
+                Some(v) => v.parse().map_err(|_| format!("{name} must be a non-negative integer").into()),
+                None => Ok(default),
+            }
+        };
+        let pipeline_defaults = crate::services::pipelines::PipelineSettings::default();
+        let pipelines = crate::services::pipelines::PipelineSettings {
+            max_concurrent_runs: number("PIPELINE_MAX_CONCURRENT_RUNS", pipeline_defaults.max_concurrent_runs as u64)?.max(1) as usize,
+            shell_timeout_secs: number("PIPELINE_SHELL_TIMEOUT_SECS", pipeline_defaults.shell_timeout_secs)?,
+            max_wait_secs: number("PIPELINE_MAX_WAIT_SECS", pipeline_defaults.max_wait_secs)?,
+            poll_interval: std::time::Duration::from_millis(
+                number("PIPELINE_POLL_INTERVAL_MS", pipeline_defaults.poll_interval.as_millis() as u64)?.max(50),
+            ),
+            step_fuel: pipeline_defaults.step_fuel,
+        };
+
         let object_store_region =
             env::var("OBJECT_STORE_REGION").unwrap_or_else(|_| "us-east-1".to_string());
 
         Ok(Self {
             jwt_secret,
             project_secrets_key,
+            offloadmq_url,
+            offloadmq_api_key,
+            pipelines,
             database_connection_string,
             database_name,
             database_user,

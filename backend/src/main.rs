@@ -6,6 +6,7 @@ pub mod db;
 pub mod error;
 pub mod events;
 pub mod middleware;
+pub mod pipeline_js;
 pub use crit_shared::{data_models, util_models};
 pub mod godmode;
 pub mod schema;
@@ -138,6 +139,24 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
                     get(api::v1::upload::serve_project_image)
                         .delete(api::v1::upload::delete_project_image),
                 )
+                // Pipeline actions. `{kind}` must be `pipelines` / `pipeline_runs`;
+                // these paths are one segment longer than the scoped gitops routes.
+                .route(
+                    "/projects/{project}/{kind}/{id}/entries",
+                    get(api::v1::pipelines::list_entries),
+                )
+                .route(
+                    "/projects/{project}/{kind}/{id}/runs",
+                    post(api::v1::pipelines::start_run),
+                )
+                .route(
+                    "/projects/{project}/{kind}/{id}/cancel",
+                    post(api::v1::pipelines::cancel_run),
+                )
+                .route(
+                    "/projects/{project}/{kind}/{id}/logs/{step}/{call}",
+                    get(api::v1::pipelines::get_log),
+                )
                 // Project-scoped gitops routes
                 .route(
                     "/projects/{project}/{kind}",
@@ -254,6 +273,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  Database name: {}", config.database_name);
     info!("  Client API keys: {:?}", config.client_api_keys);
     info!("  CORS extra origins: {:?}", config.cors_allowed_origins);
+    info!(
+        "  OffloadMQ: {}",
+        config.offloadmq_url.as_deref().unwrap_or("not configured (pipelines disabled)")
+    );
 
     let db = ArangoDb::connect_basic(
         &config.database_connection_string,
@@ -290,16 +313,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cache = cache::create_default_cache().await;
     let objectstore = services::objectstore::ObjectStoreService::try_from_config(&config);
     let event_logger = Arc::new(events::EventLogger::new(db.clone(), node_id.clone()));
+    let offloadmq = match (&config.offloadmq_url, &config.offloadmq_api_key) {
+        (Some(url), Some(key)) => Some(services::offloadmq::OffloadClient::new(url, key)),
+        (Some(_), None) | (None, Some(_)) => {
+            log::warn!("Set both OFFLOADMQ_URL and OFFLOADMQ_API_KEY to enable pipelines");
+            None
+        }
+        (None, None) => None,
+    };
     let app_state = AppState::new(
         config.clone(),
         auth,
         db.clone(),
         cache,
-        None,
+        offloadmq,
         objectstore,
         event_logger.clone(),
     );
     let shared_state = Arc::new(app_state);
+
+    // Runs a previous process left unfinished cannot resume; fail them now.
+    shared_state.pipelines.recover().await;
 
     // Log server startup event
     event_logger

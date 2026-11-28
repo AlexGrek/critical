@@ -3,6 +3,7 @@ pub mod authentication;
 pub mod debug;
 pub mod gitops;
 pub mod permissions;
+pub mod pipelines;
 pub mod principals;
 pub mod repo_check;
 pub mod scoped_gitops;

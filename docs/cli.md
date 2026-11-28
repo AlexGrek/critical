@@ -161,6 +161,38 @@ credential:
   from: RELEASE_TOKEN
 ```
 
+### Pipelines (`cr1t pipelines`, `cr1t runs`)
+
+Define a pipeline with `cr1t apply` ([language reference](pipeline-javascript.md)):
+
+```yaml
+kind: pipeline
+project: myproject
+id: ci
+source:
+  type: inline            # or: type: repo, repository: app, path: pipelines.js
+  script: |
+    function test() { checkout(); run("task test") }
+    function ship() { checkout(); bash("task ship") }
+    SHIP = [test, ship]
+```
+
+```bash
+cr1t pipelines -p myproject list
+cr1t pipelines -p myproject entries ci [--branch dev]    # steps and pipelines the script defines
+cr1t pipelines -p myproject run ci SHIP --follow         # stream logs; non-zero exit unless it succeeds
+cr1t pipelines -p myproject run ci test --branch dev     # a single step; prints the run ID
+cr1t pipelines -p myproject describe ci                  # apply-ready YAML
+cr1t pipelines -p myproject delete ci
+
+cr1t runs -p myproject list
+cr1t runs -p myproject get <run-id> [-o json]            # steps, calls, exit codes (YAML by default)
+cr1t runs -p myproject logs <run-id> [--follow]
+cr1t runs -p myproject cancel <run-id>
+```
+
+`--follow` writes command output to stdout and step/call headers to stderr.
+
 ### Project images (`cr1t images`)
 
 Upload, list, download, and delete project-scoped WebP image attachments (for example, screenshots referenced in ticket descriptions). Uploaded JPEG, PNG, and WebP files are converted inline on the server into metadata-stripped lossy WebP derivatives (`large`, `preview`, `small`, `thumb`).

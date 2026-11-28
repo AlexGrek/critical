@@ -1440,3 +1440,88 @@ fn test_media_upload_cli() {
         .success()
         .stdout(predicate::str::contains(ulid));
 }
+
+/// Requires the fake OffloadMQ that `task test:cli` starts next to the backend.
+#[test]
+#[ignore]
+fn test_pipeline_cli_apply_entries_run_follow() {
+    let home = TempDir::new().unwrap();
+    let token = login_user("root", "changeme");
+    let project = format!("pipe_cli_{}", &unique_user()[8..]);
+    create_project(&token, &project, "Pipeline CLI Project");
+    write_context(&home, &token);
+    let marker = format!("hello-{}", &unique_user()[8..]);
+
+    let yaml = format!(
+        "kind: pipeline\nproject: {project}\nid: ci\nsource:\n  type: inline\n  script: |\n    \
+         function hello() {{ run(\"echo {marker}\") }}\n    \
+         function boom() {{ run(\"exit 2\") }}\n    \
+         OK = [hello];\n    \
+         BAD = [hello, boom];\n"
+    );
+    cr1t_cmd(&home)
+        .arg("apply")
+        .write_stdin(yaml)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("pipeline/ci applied"));
+
+    cr1t_cmd(&home)
+        .args(["pipelines", "-p", &project, "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("ci").and(predicate::str::contains("inline")));
+
+    cr1t_cmd(&home)
+        .args(["pipelines", "-p", &project, "entries", "ci"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("BAD        hello -> boom"))
+        .stdout(predicate::str::contains("OK         hello"));
+
+    cr1t_cmd(&home)
+        .args(["pipelines", "-p", &project, "run", "ci", "OK", "--follow"])
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(marker.as_str()))
+        .stderr(predicate::str::contains("==> step hello"))
+        .stderr(predicate::str::contains("succeeded"));
+
+    cr1t_cmd(&home)
+        .args(["pipelines", "-p", &project, "run", "ci", "BAD", "-f"])
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("==> step boom"))
+        .stderr(predicate::str::contains("exit code 2"));
+
+    // Without --follow the run ID is printed for scripting.
+    let output = cr1t_cmd(&home)
+        .args(["pipelines", "-p", &project, "run", "ci", "hello"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let run_id = String::from_utf8(output.stdout).unwrap().trim().to_string();
+    assert_eq!(run_id.len(), 26, "expected a ULID run id, got {run_id:?}");
+    cr1t_cmd(&home)
+        .args(["runs", "-p", &project, "logs", &run_id, "--follow"])
+        .timeout(std::time::Duration::from_secs(60))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(marker.as_str()));
+
+    cr1t_cmd(&home)
+        .args(["runs", "-p", &project, "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("succeeded").and(predicate::str::contains("failed")));
+    cr1t_cmd(&home)
+        .args(["runs", "-p", &project, "cancel", &run_id])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("already finished"));
+
+    api_delete(&token, &format!("{BACKEND_URL}/api/v1/projects/{project}/pipelines/ci"));
+    delete_project(&token, &project);
+}

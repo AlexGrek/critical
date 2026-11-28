@@ -31,6 +31,9 @@ const VERTEX_COLLECTIONS: &[&str] = &[
     "ticketgroups",
     "tickets",
     "secrets",
+    "pipelines",
+    "pipeline_runs",
+    "pipeline_logs",
 ];
 
 /// Edge collections created at startup.
@@ -52,6 +55,9 @@ pub const WRITE_COLLECTIONS: &[&str] = &[
     "ticketgroups",
     "tickets",
     "secrets",
+    "pipelines",
+    "pipeline_runs",
+    "pipeline_logs",
 ];
 
 /// Cached collection handles opened from a database.
@@ -73,6 +79,9 @@ pub struct CollectionHandles {
     pub tickets: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
     pub project_secrets: Collection<ReqwestClient>,
+    pub pipelines: Collection<ReqwestClient>,
+    pub pipeline_runs: Collection<ReqwestClient>,
+    pub pipeline_logs: Collection<ReqwestClient>,
 }
 
 /// Obtain the database, creating it if it does not exist.
@@ -171,6 +180,21 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
 
+    let pipelines = db
+        .collection("pipelines")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+
+    let pipeline_runs = db
+        .collection("pipeline_runs")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+
+    let pipeline_logs = db
+        .collection("pipeline_logs")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+
     Ok(CollectionHandles {
         users,
         groups,
@@ -189,6 +213,9 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         ticket_groups,
         tickets,
         project_secrets,
+        pipelines,
+        pipeline_runs,
+        pipeline_logs,
     })
 }
 
@@ -250,7 +277,8 @@ async fn create_persistent_index(
 /// **Project-scoped collections** — composite index on `["project", "deletion"]`
 /// lets ArangoDB satisfy `FILTER doc.project == @id AND doc.deletion == null`
 /// without a full collection scan.  Add an entry here whenever a new scoped
-/// collection is introduced.  Current scoped collections: `ticketgroups` and `secrets`.
+/// collection is introduced.  Current scoped collections: `ticketgroups`, `tickets`,
+/// `secrets`, `pipelines` and `pipeline_runs`.
 ///
 /// **`memberships`** — edge collection filtered by `group`, `principal`, and
 /// `deletion` in various queries; composite `["group", "deletion"]` covers the
@@ -306,6 +334,11 @@ pub async fn ensure_indexes(
         &["project", "deletion"],
     )
     .await?;
+    for col in ["pipelines", "pipeline_runs"] {
+        create_persistent_index(base_url, db_name, user, password, col, &["project", "deletion"]).await?;
+    }
+    // Startup recovery finds runs left queued or running.
+    create_persistent_index(base_url, db_name, user, password, "pipeline_runs", &["status"]).await?;
 
     // Project image attachments stored in persistent_files: filter on (project, category).
     create_persistent_index(

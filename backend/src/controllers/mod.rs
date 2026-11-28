@@ -12,12 +12,16 @@ pub mod crd_controller;
 pub mod ticket_group_controller;
 pub mod ticket_controller;
 pub mod project_secret_controller;
+pub mod pipeline_controller;
+pub mod pipeline_run_controller;
 
 use crd_controller::CrdController;
 use gitops_controller::{DefaultKindController, GitopsController, KindController};
 use group_controller::GroupController;
 use membership_controller::MembershipController;
 use project_controller::ProjectController;
+use pipeline_controller::PipelineController;
+use pipeline_run_controller::PipelineRunController;
 use project_secret_controller::ProjectSecretController;
 use repo_credential_controller::RepoCredentialController;
 use ticket_controller::TicketController;
@@ -35,6 +39,8 @@ pub struct Controller {
     pub ticket: TicketController,
     pub ticket_group: TicketGroupController,
     pub project_secret: ProjectSecretController,
+    pub pipeline: PipelineController,
+    pub pipeline_run: PipelineRunController,
     default: DefaultKindController,
 }
 
@@ -51,6 +57,8 @@ impl Controller {
             ticket: TicketController::new(db.clone()),
             ticket_group: TicketGroupController::new(db.clone()),
             project_secret: ProjectSecretController::new(project_secrets_key),
+            pipeline: PipelineController,
+            pipeline_run: PipelineRunController,
             default: DefaultKindController,
         }
     }
@@ -67,6 +75,9 @@ impl Controller {
             "tickets" => &self.ticket,
             "ticketgroups" => &self.ticket_group,
             "secrets" => &self.project_secret,
+            "pipelines" => &self.pipeline,
+            // Logs are engine-owned too: read-only under the pipelines ACL scope.
+            "pipeline_runs" | "pipeline_logs" => &self.pipeline_run,
             _ => &self.default,
         }
     }

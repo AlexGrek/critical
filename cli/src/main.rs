@@ -128,6 +128,24 @@ enum Commands {
         action: SecretsAction,
     },
 
+    /// Manage pipeline definitions and start runs
+    Pipelines {
+        /// Project ID
+        #[arg(short = 'p', long)]
+        project: String,
+        #[command(subcommand)]
+        action: PipelinesAction,
+    },
+
+    /// Inspect, follow and cancel pipeline runs
+    Runs {
+        /// Project ID
+        #[arg(short = 'p', long)]
+        project: String,
+        #[command(subcommand)]
+        action: RunsAction,
+    },
+
     /// Manage project-scoped WebP image attachments
     Images {
         /// Project ID
@@ -192,6 +210,70 @@ enum SecretsAction {
     Describe { id: String },
     /// Delete a secret
     Delete { id: String },
+}
+
+#[derive(Subcommand)]
+enum PipelinesAction {
+    /// List pipeline definitions
+    List {
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Get one pipeline definition
+    Get {
+        id: String,
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Export a pipeline as an apply-ready YAML document
+    Describe { id: String },
+    /// Delete a pipeline definition
+    Delete { id: String },
+    /// Show the steps and pipelines its script defines
+    Entries {
+        id: String,
+        /// Branch to read a repo-sourced script from
+        #[arg(long)]
+        branch: Option<String>,
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Start a run of a pipeline (or of a single step) and print its run ID
+    Run {
+        id: String,
+        /// Pipeline name (e.g. SHIP) or step function name
+        entry: String,
+        /// Branch to build; checkout() of the default repository uses it
+        #[arg(long)]
+        branch: Option<String>,
+        /// Stream logs until the run ends; exit non-zero unless it succeeds
+        #[arg(short = 'f', long)]
+        follow: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RunsAction {
+    /// List runs
+    List {
+        #[arg(short = 'o', long, default_value = "table")]
+        output: OutputFormat,
+    },
+    /// Get one run with its steps and calls
+    Get {
+        id: String,
+        #[arg(short = 'o', long, default_value = "yaml")]
+        output: OutputFormat,
+    },
+    /// Print a run's logs
+    Logs {
+        id: String,
+        /// Keep streaming until the run ends; exit non-zero unless it succeeds
+        #[arg(short = 'f', long)]
+        follow: bool,
+    },
+    /// Cancel a queued or running run
+    Cancel { id: String },
 }
 
 #[derive(Subcommand)]
@@ -456,6 +538,39 @@ async fn main() {
                 }
                 Err(error) => Err(error),
             },
+        },
+        Commands::Pipelines { project, action } => match action {
+            PipelinesAction::List { output } => {
+                commands::gitops::list_scoped_impl(&project, "pipelines", output).await
+            }
+            PipelinesAction::Get { id, output } => {
+                commands::gitops::get_scoped_impl(&project, "pipelines", &id, output).await
+            }
+            PipelinesAction::Describe { id } => {
+                commands::gitops::describe_scoped_impl(&project, "pipelines", &id).await
+            }
+            PipelinesAction::Delete { id } => match context::require_current() {
+                Ok(ctx) => {
+                    api::delete_scoped_object(&ctx.url, &ctx.token, &project, "pipelines", &id).await
+                }
+                Err(error) => Err(error),
+            },
+            PipelinesAction::Entries { id, branch, output } => {
+                commands::pipelines::entries(&project, &id, branch.as_deref(), output).await
+            }
+            PipelinesAction::Run { id, entry, branch, follow } => {
+                commands::pipelines::run(&project, &id, &entry, branch.as_deref(), follow).await
+            }
+        },
+        Commands::Runs { project, action } => match action {
+            RunsAction::List { output } => {
+                commands::gitops::list_scoped_impl(&project, "pipeline_runs", output).await
+            }
+            RunsAction::Get { id, output } => {
+                commands::gitops::get_scoped_impl(&project, "pipeline_runs", &id, output).await
+            }
+            RunsAction::Logs { id, follow } => commands::pipelines::logs(&project, &id, follow).await,
+            RunsAction::Cancel { id } => commands::pipelines::cancel(&project, &id).await,
         },
         Commands::Images { project, action } => match action {
             ImagesAction::List { output } => commands::images::list_images(&project, output).await,

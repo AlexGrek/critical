@@ -13,6 +13,8 @@ vars:
 
   BACKEND_PORT: '3742'
   BACKEND_URL: http://localhost:3742
+  # Fake OffloadMQ started next to test backends (backend/itests/fake_offloadmq.py)
+  FAKE_OMQ_PORT: '3799'
   FRONTEND_PORT: '5173'
   DB_URL: http://localhost:8529
   DB_AUTH: root:devpassword
@@ -117,6 +119,8 @@ tasks:
       lsof -ti :{{.BACKEND_PORT}} 2>/dev/null | xargs kill -9 2>/dev/null || true
       echo ">>> Killing stalled frontend processes..."
       lsof -ti :{{.FRONTEND_PORT}} 2>/dev/null | xargs kill -9 2>/dev/null || true
+      echo ">>> Killing stalled fake OffloadMQ (port {{.FAKE_OMQ_PORT}})..."
+      lsof -ti :{{.FAKE_OMQ_PORT}} 2>/dev/null | xargs kill -9 2>/dev/null || true
       echo ">>> Done."
 
   # ── Build ─────────────────────────────────────────────────────────────────────
@@ -674,6 +678,10 @@ tasks:
         echo ">>>        silently serve these tests. Run 'task kill' first."
         exit 1
       fi
+      if lsof -ti :{{.FAKE_OMQ_PORT}} >/dev/null 2>&1; then
+        echo ">>> ERROR: port {{.FAKE_OMQ_PORT}} (fake OffloadMQ) is already in use. Run 'task kill' first."
+        exit 1
+      fi
 
       SCRIPT=$(mktemp /tmp/crit-task-XXXXXX.sh)
       cat > "$SCRIPT" <<'CRIT_TASK_EOF'
@@ -688,6 +696,14 @@ tasks:
       echo ">>> Backend log: $BACKEND_LOG"
       # Each disposable test database has a matching ephemeral encryption key.
       export PROJECT_SECRETS_KEY="${PROJECT_SECRETS_KEY:-$(openssl rand -base64 32)}"
+      # Pipelines dispatch shell steps to a fake OffloadMQ that records every task.
+      python3 {{.ITESTS_DIR}}/fake_offloadmq.py --port {{.FAKE_OMQ_PORT}} --api-key itest-omq-key \
+        > /tmp/fake-offloadmq.log 2>&1 &
+      FAKE_OMQ_PID=$!
+      export OFFLOADMQ_URL=http://127.0.0.1:{{.FAKE_OMQ_PORT}}
+      export OFFLOADMQ_API_KEY=itest-omq-key
+      export PIPELINE_POLL_INTERVAL_MS=100
+      export PIPELINE_MAX_WAIT_SECS=30
       # `exec` matters: without it the subshell stays alive as axum-api's parent,
       # $! is the subshell PID, and cleanup kills the wrapper while the backend
       # survives as an orphan still holding port {{.BACKEND_PORT}}.
@@ -697,6 +713,7 @@ tasks:
       cleanup() {
         kill "$BACKEND_PID" 2>/dev/null || true
         wait "$BACKEND_PID" 2>/dev/null || true
+        kill "$FAKE_OMQ_PID" 2>/dev/null || true
         rm -f "$SCRIPT"
         echo ">>> Backend stopped. Log: $BACKEND_LOG"
       }

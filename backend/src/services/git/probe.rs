@@ -20,12 +20,12 @@ use crate::services::github::GithubClient;
 use super::url::{owner_repo, parse_repo_url};
 
 /// The file every probe looks for. Hardcoded: this check is groundwork for
-/// the (not yet implemented) pipelines engine, which will read this file.
+/// the pipelines engine, which reads this file by default.
 const PROBE_PATH: &str = "pipelines.js";
 
 /// Bounds both the git and GitHub-API probe paths so a slow/unreachable host
 /// can't hang the request indefinitely.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -169,19 +169,18 @@ async fn probe_git(link: RepoLink, secret: Option<String>) -> Result<ProbeOutcom
     }
 }
 
-/// Blocking: shallow bare-clones the repo into a temp dir, then reads
-/// `pipelines.js` out of the resulting tree. Runs on a `spawn_blocking`
-/// thread — gix's network client is synchronous.
-fn run_git_probe(link: &RepoLink, secret: Option<&str>, should_interrupt: &AtomicBool) -> ProbeOutcome {
-    let tmp = match tempfile::tempdir() {
-        Ok(t) => t,
-        Err(e) => return ProbeOutcome::error(format!("failed to create temp dir: {e}")),
-    };
+/// Blocking: shallow bare-clone `branch` (or the remote HEAD) of `link` into a temp dir.
+/// The returned `TempDir` must outlive the repository handle. Errors are user-facing messages.
+pub(super) fn shallow_clone(
+    link: &RepoLink,
+    branch: Option<&str>,
+    secret: Option<&str>,
+    should_interrupt: &AtomicBool,
+) -> Result<(tempfile::TempDir, gix::Repository), String> {
+    let tmp = tempfile::tempdir().map_err(|e| format!("failed to create temp dir: {e}"))?;
 
-    let mut prepare = match gix::prepare_clone_bare(link.url.as_str(), tmp.path()) {
-        Ok(p) => p,
-        Err(e) => return ProbeOutcome::error(format!("invalid repository URL: {e}")),
-    };
+    let mut prepare = gix::prepare_clone_bare(link.url.as_str(), tmp.path())
+        .map_err(|e| format!("invalid repository URL: {e}"))?;
 
     prepare = prepare.with_shallow(gix::remote::fetch::Shallow::DepthAtRemote(
         1.try_into().expect("1 is non-zero"),
@@ -191,10 +190,8 @@ fn run_git_probe(link: &RepoLink, secret: Option<&str>, should_interrupt: &Atomi
     // (via TempDir/NamedTempFile drop) as soon as we leave this function.
     let mut _key_file_guard = None;
     if link.auth_method == RepoAuthMethod::Ssh {
-        let key_file = match write_ssh_key(secret.unwrap_or_default()) {
-            Ok(f) => f,
-            Err(e) => return ProbeOutcome::error(format!("failed to stage SSH key: {e}")),
-        };
+        let key_file = write_ssh_key(secret.unwrap_or_default())
+            .map_err(|e| format!("failed to stage SSH key: {e}"))?;
         // Passed as an in-memory config override (not GIT_SSH_COMMAND) so it
         // can't leak into or race with other concurrent probes on this process.
         let ssh_cmd = format!(
@@ -205,19 +202,27 @@ fn run_git_probe(link: &RepoLink, secret: Option<&str>, should_interrupt: &Atomi
         _key_file_guard = Some(key_file);
     }
 
-    if let Some(branch) = &link.default_branch {
-        prepare = match prepare.with_ref_name(Some(branch.as_str())) {
-            Ok(p) => p,
-            Err(e) => return ProbeOutcome::error(format!("invalid branch name {branch:?}: {e}")),
-        };
+    if let Some(branch) = branch {
+        prepare = prepare
+            .with_ref_name(Some(branch))
+            .map_err(|e| format!("invalid branch name {branch:?}: {e}"))?;
     }
 
     let mut progress = gix::progress::Discard;
-    let repo = match prepare.fetch_only(&mut progress, should_interrupt) {
-        Ok((repo, _outcome)) => repo,
-        Err(e) => return ProbeOutcome::error(format!("failed to connect to repository: {e}")),
+    let (repo, _outcome) = prepare
+        .fetch_only(&mut progress, should_interrupt)
+        .map_err(|e| format!("failed to connect to repository: {e}"))?;
+    Ok((tmp, repo))
+}
+
+/// Blocking: shallow bare-clones the repo into a temp dir, then reads
+/// `pipelines.js` out of the resulting tree. Runs on a `spawn_blocking`
+/// thread — gix's network client is synchronous.
+fn run_git_probe(link: &RepoLink, secret: Option<&str>, should_interrupt: &AtomicBool) -> ProbeOutcome {
+    let (_tmp, repo) = match shallow_clone(link, link.default_branch.as_deref(), secret, should_interrupt) {
+        Ok(cloned) => cloned,
+        Err(message) => return ProbeOutcome::error(message),
     };
-    drop(_key_file_guard);
 
     let branch_label = link.default_branch.clone().unwrap_or_else(|| "HEAD".to_string());
 
@@ -254,7 +259,7 @@ fn run_git_probe(link: &RepoLink, secret: Option<&str>, should_interrupt: &Atomi
 /// Resolve the commit for `branch` (checking the remote-tracking ref first,
 /// then a couple of fallback ref shapes), or the fetched HEAD if no branch
 /// was requested.
-fn resolve_commit<'repo>(
+pub(super) fn resolve_commit<'repo>(
     repo: &'repo gix::Repository,
     branch: Option<&str>,
 ) -> Result<gix::Commit<'repo>, Box<dyn std::error::Error + Send + Sync>> {

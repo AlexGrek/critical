@@ -85,6 +85,37 @@ impl GithubClient {
         }
     }
 
+    /// Resolve a branch, tag or SHA to `(sha, message)`. `Ok(None)` if it doesn't exist.
+    pub async fn commit_info(&self, owner: &str, repo: &str, reference: &str) -> Result<Option<(String, String)>> {
+        let route = format!("/repos/{owner}/{repo}/commits/{reference}");
+        match self.octo.get::<serde_json::Value, _, ()>(route, None).await {
+            Ok(body) => {
+                let sha = body["sha"].as_str().unwrap_or_default().to_string();
+                let message = body["commit"]["message"].as_str().unwrap_or_default().to_string();
+                Ok((!sha.is_empty()).then_some((sha, message)))
+            }
+            Err(e) if is_not_found(&e) || is_unprocessable(&e) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// UTF-8 contents of the file at `path` on `reference`. `Ok(None)` if it doesn't exist.
+    pub async fn file_content(&self, owner: &str, repo: &str, path: &str, reference: &str) -> Result<Option<String>> {
+        match self
+            .octo
+            .repos(owner, repo)
+            .get_content()
+            .path(path)
+            .r#ref(reference)
+            .send()
+            .await
+        {
+            Ok(items) => Ok(items.items.first().and_then(|item| item.decoded_content())),
+            Err(e) if is_not_found(&e) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     pub async fn list_branches(&self, owner: &str, repo: &str) -> Result<Vec<Branch>> {
         let page = self.octo.repos(owner, repo).list_branches().send().await?;
         Ok(page
@@ -112,4 +143,9 @@ impl GithubClient {
 /// visible with the current credentials).
 fn is_not_found(e: &octocrab::Error) -> bool {
     matches!(e, octocrab::Error::GitHub { source, .. } if source.status_code.as_u16() == 404)
+}
+
+/// `true` if the GitHub API responded 422 (e.g. an unknown commit-ish).
+fn is_unprocessable(e: &octocrab::Error) -> bool {
+    matches!(e, octocrab::Error::GitHub { source, .. } if source.status_code.as_u16() == 422)
 }

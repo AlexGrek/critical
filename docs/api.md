@@ -129,7 +129,30 @@ Every credential accepts `as` (`env` by default, or `file`) and `mask` (`true` b
 
 The API returns `id`, `project`, `name`, `type`, `as`, `mask`, `state`, and `hash_code`. Credential source fields are encrypted and write-only. Replace the entire `credential` and optionally send the last `hash_code` to detect a conflicting change with `409`.
 
-Unscoped project ACLs and grants scoped to `*` or `secrets` apply. `READ` grants list and fetch, `CREATE` grants creation, and `MODIFY` grants replacement and deletion. Godmode bypasses the ACL. Critical stores agent-side source definitions for later use by pipelines.
+Unscoped project ACLs and grants scoped to `*` or `secrets` apply. `READ` grants list and fetch, `CREATE` grants creation, and `MODIFY` grants replacement and deletion. Godmode bypasses the ACL. Every project secret is passed to every pipeline shell call as an OffloadMQ credential.
+
+### Pipelines
+
+Pipeline language, semantics and limits: [`pipeline-javascript.md`](pipeline-javascript.md). Execution backend: [`offloadmq-shell-jobs.md`](offloadmq-shell-jobs.md).
+
+`pipelines` is a normal scoped kind (`/v1/projects/{project}/pipelines[/{id}]`, CRUD + upsert):
+
+```json
+{ "id": "ci", "name": "CI", "description": "optional",
+  "source": { "type": "inline", "script": "function test() { run('task test') }\nCI = [test]" } }
+{ "id": "ci", "source": { "type": "repo", "repository": "app", "path": "pipelines.js", "branch": "main" } }
+```
+
+Inline scripts must parse and define valid pipelines (`400` otherwise, ≤ 128 KiB). Lists reduce inline sources to `{"type": "inline"}`. `pipeline_runs` is readable through the same scoped routes (lists omit `steps` and `script`); writing it, or `pipeline_logs`, returns `400`.
+
+| Route | Permission (scope `pipelines`) | Response |
+|---|---|---|
+| `GET /v1/projects/{project}/pipelines/{id}/entries?branch=` | `READ` | `200 {"commit"?: {repository, branch, sha, message}, "steps": [...], "pipelines": {"SHIP": ["test", "ship"]}}` |
+| `POST /v1/projects/{project}/pipelines/{id}/runs` `{"entry": "SHIP", "branch"?: "main"}` | `CREATE` | `202` run document (`status: "queued"`) |
+| `POST /v1/projects/{project}/pipeline_runs/{id}/cancel` | `MODIFY` | `202` run document; `409` if already finished |
+| `GET /v1/projects/{project}/pipeline_runs/{id}/logs/{step}/{call}?offset=N` | `READ` | `200 {"log", "next_offset", "done"}` (≤ 256 KiB per response, byte offsets) |
+
+`entry` is a pipeline name or a single step name; unknown entries, unreadable repo sources and script errors return `400`. Runs return `503` when OffloadMQ is not configured. Run document shape: [`DATABASE.md`](../DATABASE.md#pipeline_runs-vertex-project-scoped). Unscoped project ACLs and grants scoped to `*` or `pipelines` apply; denials are `404`.
 
 ## Principal Resolution
 
@@ -789,6 +812,9 @@ JWT middleware applied to all `/v1/*` routes.
 | `ticketgroups`       | `tg_`    | Project-scoped                                     |
 | `tickets`            | *(none)* | Project-scoped, group ACL                          |
 | `secrets`            | *(none)* | Project-scoped, encrypted credential               |
+| `pipelines`          | *(none)* | Project-scoped, ACL scope `pipelines`              |
+| `pipeline_runs`      | *(none)* | Project-scoped, engine-owned (read-only)           |
+| `pipeline_logs`      |          | Engine-owned shell call logs                       |
 | `permissions`        | *(none)* | Super-permissions store                            |
 | `resource_history`   |          | Immutable snapshots                                |
 | `resource_events`    |          | Per-resource events                                |
@@ -860,5 +886,11 @@ Environment variables (loaded from `backend/.env`):
 | `OBJECT_STORE_REGION`  |                | S3 region                                   |
 | `OBJECT_STORE_URL`     |                | S3 custom endpoint or WebDAV URL            |
 | `CRITICAL_EVENTS_TTL`  | `30`           | Event retention in days                     |
+| `OFFLOADMQ_URL`        | *(unset)*      | OffloadMQ server root; pipelines run only when this and the key are set |
+| `OFFLOADMQ_API_KEY`    | *(unset)*      | OffloadMQ client API key allowed to use `shell.any` / `shell.bash` |
+| `PIPELINE_MAX_CONCURRENT_RUNS` | `4`    | Runs executing at once; the rest wait `queued` |
+| `PIPELINE_SHELL_TIMEOUT_SECS` | `1800`  | Default `runtimeSecs` of a shell call |
+| `PIPELINE_MAX_WAIT_SECS` | `600`        | Fail a shell call no agent picks up within this window |
+| `PIPELINE_POLL_INTERVAL_MS` | `2000`    | How often running calls are polled |
 
 **Dev defaults** (from test fixtures): `root` / `changeme`, database `devdb`, port `8529`.

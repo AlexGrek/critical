@@ -51,6 +51,21 @@ Set in shell or `.env` file next to `docker-compose.yml`:
 
 Set `PROJECT_SECRETS_KEY` to a persistent base64-encoded 32-byte key to enable project secret writes. Generate one with `openssl rand -base64 32`. API replicas serving the same database must use the same key. Keep a backup of the key with your database recovery material.
 
+#### Pipelines
+
+Pipelines run their shell steps on [OffloadMQ](offloadmq-shell-jobs.md) agents. Give the API container:
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OFFLOADMQ_URL` | *(unset)* | OffloadMQ server root, e.g. `https://offloadmq.example.com` |
+| `OFFLOADMQ_API_KEY` | *(unset)* | Client API key allowed to use `shell.any` and `shell.bash` |
+| `PIPELINE_MAX_CONCURRENT_RUNS` | `4` | Runs executing at once |
+| `PIPELINE_SHELL_TIMEOUT_SECS` | `1800` | Default timeout of one shell call |
+| `PIPELINE_MAX_WAIT_SECS` | `600` | Fail a shell call no agent picks up in time |
+| `PIPELINE_POLL_INTERVAL_MS` | `2000` | Poll interval for running calls |
+
+Without both OffloadMQ variables, starting a run returns `503`. Agents must opt in to the sensitive `shell.*` capabilities. Run pipelines on a **single** API replica: on startup the API fails every run left `queued` or `running`, assuming it was interrupted. Pipelines that use project secrets also need `PROJECT_SECRETS_KEY`.
+
 ### Images
 
 | Image | Registry |

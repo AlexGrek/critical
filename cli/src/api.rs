@@ -24,7 +24,7 @@ pub fn to_singular_kind(kind: &str) -> &str {
 
 /// Resource kinds that are project-scoped (accessed via /v1/projects/{project}/{kind}).
 /// These kinds cannot be listed/fetched via the global /v1/global/{kind} endpoint.
-const SCOPED_KINDS: &[&str] = &["ticketgroups", "tickets", "secrets"];
+const SCOPED_KINDS: &[&str] = &["ticketgroups", "tickets", "secrets", "pipelines", "pipeline_runs"];
 
 /// Returns true if `kind` (plural form) is a project-scoped resource.
 pub fn is_scoped_kind(kind: &str) -> bool {
@@ -401,6 +401,60 @@ pub async fn debug_events(base_url: &str, token: &str) -> Result<Value> {
     fetch_authenticated(&url, token).await
 }
 
+fn project_url(base_url: &str, project: &str, rest: &str) -> String {
+    format!("{}/api/v1/projects/{}/{}", base_url.trim_end_matches('/'), project, rest)
+}
+
+/// Steps and pipelines defined by a pipeline's script.
+pub async fn pipeline_entries(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    id: &str,
+    branch: Option<&str>,
+) -> Result<Value> {
+    let mut url = reqwest::Url::parse(&project_url(base_url, project, &format!("pipelines/{id}/entries")))?;
+    if let Some(branch) = branch {
+        url.query_pairs_mut().append_pair("branch", branch);
+    }
+    fetch_authenticated(url.as_str(), token).await
+}
+
+/// Start a run of `entry` (a pipeline name or a single step).
+pub async fn start_pipeline_run(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    id: &str,
+    entry: &str,
+    branch: Option<&str>,
+) -> Result<Value> {
+    let mut body = serde_json::json!({ "entry": entry });
+    if let Some(branch) = branch {
+        body["branch"] = serde_json::json!(branch);
+    }
+    post_authenticated(&project_url(base_url, project, &format!("pipelines/{id}/runs")), token, body).await
+}
+
+pub async fn cancel_pipeline_run(base_url: &str, token: &str, project: &str, run: &str) -> Result<Value> {
+    let url = project_url(base_url, project, &format!("pipeline_runs/{run}/cancel"));
+    post_authenticated(&url, token, serde_json::json!({})).await
+}
+
+/// One slice of a shell call's log, starting at byte `offset`.
+pub async fn pipeline_run_log(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    run: &str,
+    step: usize,
+    call: usize,
+    offset: usize,
+) -> Result<Value> {
+    let url = project_url(base_url, project, &format!("pipeline_runs/{run}/logs/{step}/{call}?offset={offset}"));
+    fetch_authenticated(&url, token).await
+}
+
 async fn post_authenticated(url: &str, token: &str, body: Value) -> Result<Value> {
     let client = reqwest::Client::new();
     let resp = client
@@ -452,6 +506,8 @@ mod tests {
         assert!(is_scoped_kind("ticketgroups"));
         assert!(is_scoped_kind("tickets"));
         assert!(is_scoped_kind("secrets"));
+        assert!(is_scoped_kind("pipelines"));
+        assert!(is_scoped_kind("pipeline_runs"));
         assert!(!is_scoped_kind("groups"));
         assert!(!is_scoped_kind("users"));
         assert!(!is_scoped_kind("projects"));

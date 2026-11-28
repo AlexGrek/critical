@@ -16,6 +16,7 @@ mod permissions;
 mod gitops;
 mod audit;
 mod events;
+mod pipelines;
 
 //
 // ------------------- PAGINATION --------------------
@@ -82,6 +83,9 @@ pub struct ArangoDb {
     pub tickets: Collection<ReqwestClient>,
     pub ticket_groups: Collection<ReqwestClient>,
     pub project_secrets: Collection<ReqwestClient>,
+    pub pipelines: Collection<ReqwestClient>,
+    pub pipeline_runs: Collection<ReqwestClient>,
+    pub pipeline_logs: Collection<ReqwestClient>,
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +158,9 @@ impl ArangoDb {
             tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
+            pipelines: handles.pipelines,
+            pipeline_runs: handles.pipeline_runs,
+            pipeline_logs: handles.pipeline_logs,
         };
 
         instance.seed_permissions().await?;
@@ -195,6 +202,9 @@ impl ArangoDb {
             tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
+            pipelines: handles.pipelines,
+            pipeline_runs: handles.pipeline_runs,
+            pipeline_logs: handles.pipeline_logs,
         })
     }
 
@@ -233,6 +243,9 @@ impl ArangoDb {
             tickets: handles.tickets,
             ticket_groups: handles.ticket_groups,
             project_secrets: handles.project_secrets,
+            pipelines: handles.pipelines,
+            pipeline_runs: handles.pipeline_runs,
+            pipeline_logs: handles.pipeline_logs,
         })
     }
 

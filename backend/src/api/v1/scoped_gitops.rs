@@ -20,14 +20,14 @@ use crit_shared::util_models::Permissions;
 use super::gitops::{ListQuery, validate_kind};
 
 /// Validate that a project exists and is not deleted. Returns the project doc.
-async fn validate_project(state: &AppState, project_id: &str) -> Result<Value, AppError> {
+pub(crate) async fn validate_project(state: &AppState, project_id: &str) -> Result<Value, AppError> {
     let project = state.db.generic_get("projects", project_id).await?;
     project.ok_or_else(|| AppError::not_found(format!("projects/{}", project_id)))
 }
 
 /// Resolve user principals and check super-permission bypass for a controller.
 /// Also checks godmode — if the user has ADM_GODMODE, super_bypass is always true.
-async fn resolve_auth(
+pub(crate) async fn resolve_auth(
     state: &AppState,
     user_id: &str,
     super_perm: Option<&str>,

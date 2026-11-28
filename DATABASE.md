@@ -349,6 +349,61 @@ Stores OffloadMQ Agent V2 credential definitions encrypted with the application 
 
 Project ACL entries for `secrets`, `*`, and unscoped entries govern access. Lifecycle events contain the project and secret IDs. The encrypted credential remains in the soft-deleted document.
 
+### `pipelines` (vertex, project-scoped)
+
+Pipeline definitions: where a pipeline's JavaScript lives. See [`docs/pipeline-javascript.md`](docs/pipeline-javascript.md). Persistent index on `[project, deletion]`.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `_key` | String | `{project}:{id}` |
+| `id` | String | Project-local pipeline ID (1–96 letters, digits, `_`, `-`) |
+| `project` | String | Parent project ID |
+| `name` | String | Display name (defaults to `id`) |
+| `description` | String? | |
+| `source` | Object | `{type: "inline", script}` (≤ 128 KiB, must parse) or `{type: "repo", repository?, path = "pipelines.js", branch?}` |
+| `labels`, `annotations` | Labels | |
+| `state` | ResourceState | Server-managed audit timestamps |
+| `deletion` | DeletionInfo? | Present after soft deletion |
+| `hash_code` | String | Revision token |
+
+Brief (list) fields: `id`, `project`, `name`, `description`, `labels`, `source` (inline scripts are reduced to `{type: "inline"}`).
+
+### `pipeline_runs` (vertex, project-scoped)
+
+One execution of a pipeline entry. Created by `POST /v1/projects/{project}/pipelines/{id}/runs` and updated only by the engine; gitops writes are rejected. Persistent indexes on `[project, deletion]` and `[status]` (startup recovery). Shape: `crit_shared::pipeline_models::PipelineRun`.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `_key` | String | `{project}:{id}` |
+| `id` | String | Lowercase ULID |
+| `project`, `pipeline`, `entry` | String | Entry is a pipeline name or a single step |
+| `status` | String | `queued`, `running`, `succeeded`, `failed`, `canceled` |
+| `branch` | String? | Branch requested for the run |
+| `triggered_by` | String | User ID |
+| `created_at`, `started_at`, `finished_at` | DateTime | |
+| `error` | String? | Why the run failed or stopped |
+| `source` | Object | `{kind, repository?, path?, branch?, commit?, script_sha256}` |
+| `script` | String | The script the run executed (omitted from lists) |
+| `commits` | Object | `"{url}#{branch\|HEAD}"` → `{repository, branch, sha, message}`: one commit per branch per run |
+| `steps` | Array | `{name, status, started_at?, finished_at?, error?, calls[]}`; step status adds `skipped` |
+| `steps[].calls[]` | Array | `{index, function, capability, command, status, omq_cap?, omq_id?, exit_code?, timed_out, duration_ms?, started_at?, finished_at?, error?}` |
+
+Never contains secret values: credentials go only to OffloadMQ.
+
+### `pipeline_logs` (vertex)
+
+Masked live log of one shell call, replaced on every poll while the call runs.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `_key` | String | `{project}:{run}:{step}:{call}` |
+| `project`, `run` | String | |
+| `step`, `call` | Integer | Indexes into `pipeline_runs.steps[].calls[]` |
+| `log` | String | Text as returned by OffloadMQ (≤ 1 MiB, secrets masked by the agent) |
+| `done` | Boolean | The call finished |
+
+Read through `GET /v1/projects/{project}/pipeline_runs/{id}/logs/{step}/{call}`. Project ACL entries for `pipelines`, `*`, and unscoped entries govern access to all three pipeline collections.
+
 ---
 
 ### `crds` (vertex)
@@ -679,6 +734,9 @@ desired-state hash.
 | `ticketgroups` | vertex | Active (project-scoped) |
 | `tickets` | vertex | Active (project-scoped) |
 | `secrets` | vertex | Active (project-scoped) |
+| `pipelines` | vertex | Active (project-scoped) |
+| `pipeline_runs` | vertex | Active (project-scoped, engine-owned) |
+| `pipeline_logs` | vertex | Active (engine-owned) |
 
 ---
 
