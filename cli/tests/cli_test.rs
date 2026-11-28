@@ -1525,3 +1525,340 @@ fn test_pipeline_cli_apply_entries_run_follow() {
     api_delete(&token, &format!("{BACKEND_URL}/api/v1/projects/{project}/pipelines/ci"));
     delete_project(&token, &project);
 }
+
+// --- Offline mock-server tests for `--follow` network retry behavior ---
+
+enum MockReply {
+    DropConnection,
+    Http { status: &'static str, body: String },
+}
+
+fn spawn_scripted_server(
+    replies: Vec<MockReply>,
+) -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    std::thread::JoinHandle<()>,
+) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let addr = listener.local_addr().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen);
+
+    let handle = std::thread::spawn(move || {
+        for reply in replies {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut req_buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            let mut header_end = None;
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        req_buf.extend_from_slice(&chunk[..n]);
+                        if let Some(pos) = req_buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            header_end = Some(pos + 4);
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            if let Some(end) = header_end {
+                let headers = String::from_utf8_lossy(&req_buf[..end]);
+                let content_len: usize = headers
+                    .lines()
+                    .find_map(|l| {
+                        let (k, v) = l.split_once(':')?;
+                        if k.eq_ignore_ascii_case("content-length") {
+                            v.trim().parse().ok()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(0);
+                while req_buf.len() < end + content_len {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => req_buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+            }
+            let first_line = String::from_utf8_lossy(&req_buf)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            seen_clone.lock().unwrap().push(first_line);
+
+            match reply {
+                MockReply::DropConnection => {
+                    drop(stream);
+                }
+                MockReply::Http { status, body } => {
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+            }
+        }
+    });
+
+    (format!("http://{addr}"), seen, handle)
+}
+
+fn write_url_context(home: &TempDir, url: &str) {
+    let ctx_dir = home.path().join(".cr1tical");
+    std::fs::create_dir_all(&ctx_dir).unwrap();
+    let content =
+        format!("current: mock\ncontexts:\n- name: mock\n  url: {url}\n  token: mock-token\n");
+    std::fs::write(ctx_dir.join("context.yaml"), content).unwrap();
+}
+
+fn mock_run_json(run_status: &str, call_status: &str, exit_code: Option<i64>) -> String {
+    serde_json::json!({
+        "id": "01JTESTRUN0000000000000001",
+        "project": "p1",
+        "pipeline": "ci",
+        "entry": "build",
+        "status": run_status,
+        "triggered_by": "u_alice",
+        "created_at": "2026-01-01T00:00:00Z",
+        "steps": [
+            {
+                "name": "build",
+                "status": run_status,
+                "calls": [
+                    {
+                        "index": 0,
+                        "function": "run",
+                        "capability": "linux",
+                        "command": "echo hello",
+                        "status": call_status,
+                        "exit_code": exit_code
+                    }
+                ]
+            }
+        ]
+    })
+    .to_string()
+}
+
+#[test]
+fn test_follow_retries_transient_network_and_5xx_errors() {
+    let home = TempDir::new().unwrap();
+    let run_id = "01JTESTRUN0000000000000001";
+
+    let replies = vec![
+        // Poll 1: initial GET drops TCP connection -> retried
+        MockReply::DropConnection,
+        // Poll 1 retry: returns running state
+        MockReply::Http {
+            status: "200 OK",
+            body: mock_run_json("running", "running", None),
+        },
+        // Log chunk offset=0: fails with 502 Bad Gateway -> retried
+        MockReply::Http {
+            status: "502 Bad Gateway",
+            body: "<html>bad gateway</html>".to_string(),
+        },
+        // Log chunk offset=0 retry: delivers first 6 bytes ("part1-")
+        MockReply::Http {
+            status: "200 OK",
+            body: serde_json::json!({ "log": "part1-", "next_offset": 6, "done": false })
+                .to_string(),
+        },
+        // Log chunk offset=6: drops connection -> retried at exact offset=6
+        MockReply::DropConnection,
+        // Log chunk offset=6 retry: no new bytes yet (next_offset == 6), breaks inner loop
+        MockReply::Http {
+            status: "200 OK",
+            body: serde_json::json!({ "log": "", "next_offset": 6, "done": false }).to_string(),
+        },
+        // Poll 2: fails with 503 Service Unavailable -> retried
+        MockReply::Http {
+            status: "503 Service Unavailable",
+            body: serde_json::json!({ "error": { "message": "restarting", "status": 503 } })
+                .to_string(),
+        },
+        // Poll 2 retry: run succeeded
+        MockReply::Http {
+            status: "200 OK",
+            body: mock_run_json("succeeded", "succeeded", Some(0)),
+        },
+        // Log chunk offset=6: delivers remaining bytes and done=true
+        MockReply::Http {
+            status: "200 OK",
+            body: serde_json::json!({ "log": "part2\n", "next_offset": 12, "done": true })
+                .to_string(),
+        },
+    ];
+
+    let (url, seen, handle) = spawn_scripted_server(replies);
+    write_url_context(&home, &url);
+
+    let assert = cr1t_cmd(&home)
+        .env("CR1T_FOLLOW_POLL_MS", "15")
+        .env("CR1T_FOLLOW_RETRY_INITIAL_MS", "15")
+        .env("CR1T_FOLLOW_RETRY_MAX_DELAY_MS", "30")
+        .args(["runs", "-p", "p1", "logs", run_id, "--follow"])
+        .timeout(std::time::Duration::from_secs(10))
+        .assert()
+        .success();
+
+    let out = assert.get_output();
+    // stdout must contain the exact reassembled log stream with no duplicates or retry noise
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "part1-part2\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("[network error:"),
+        "stderr missing retry notice: {stderr}"
+    );
+    assert!(
+        stderr.contains("[connection restored]"),
+        "stderr missing restore notice: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("Run {run_id} succeeded")),
+        "stderr missing completion: {stderr}"
+    );
+
+    handle.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 9);
+}
+
+#[test]
+fn test_pipelines_run_follow_retries_transient_errors() {
+    let home = TempDir::new().unwrap();
+    let run_id = "01JTESTRUN0000000000000001";
+
+    let replies = vec![
+        // Start run POST -> 202 queued
+        MockReply::Http {
+            status: "202 Accepted",
+            body: mock_run_json("queued", "queued", None),
+        },
+        // First stream poll drops connection -> retried
+        MockReply::DropConnection,
+        // Retry returns succeeded
+        MockReply::Http {
+            status: "200 OK",
+            body: mock_run_json("succeeded", "succeeded", Some(0)),
+        },
+        // Log chunk at offset=0 -> done
+        MockReply::Http {
+            status: "200 OK",
+            body: serde_json::json!({ "log": "shipped!\n", "next_offset": 9, "done": true })
+                .to_string(),
+        },
+    ];
+
+    let (url, seen, handle) = spawn_scripted_server(replies);
+    write_url_context(&home, &url);
+
+    let assert = cr1t_cmd(&home)
+        .env("CR1T_FOLLOW_POLL_MS", "15")
+        .env("CR1T_FOLLOW_RETRY_INITIAL_MS", "15")
+        .env("CR1T_FOLLOW_RETRY_MAX_DELAY_MS", "30")
+        .args(["pipelines", "-p", "p1", "run", "ci", "build", "--follow"])
+        .timeout(std::time::Duration::from_secs(10))
+        .assert()
+        .success();
+
+    let out = assert.get_output();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "shipped!\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains(&format!("Run {run_id} succeeded")));
+
+    handle.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 4);
+}
+
+#[test]
+fn test_follow_does_not_retry_404() {
+    let home = TempDir::new().unwrap();
+    let replies = vec![MockReply::Http {
+        status: "404 Not Found",
+        body: serde_json::json!({ "error": { "message": "run not found", "status": 404 } })
+            .to_string(),
+    }];
+
+    let (url, seen, handle) = spawn_scripted_server(replies);
+    write_url_context(&home, &url);
+
+    cr1t_cmd(&home)
+        .env("CR1T_FOLLOW_RETRY_INITIAL_MS", "10")
+        .args(["runs", "-p", "p1", "logs", "missing", "--follow"])
+        .timeout(std::time::Duration::from_secs(5))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("run not found (404 Not Found)"))
+        .stderr(predicate::str::contains("retrying").not());
+
+    handle.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn test_follow_gives_up_after_max_retries() {
+    let home = TempDir::new().unwrap();
+    // 1 initial attempt + 2 retries = 3 total connections
+    let replies = vec![
+        MockReply::DropConnection,
+        MockReply::DropConnection,
+        MockReply::DropConnection,
+    ];
+
+    let (url, seen, handle) = spawn_scripted_server(replies);
+    write_url_context(&home, &url);
+
+    cr1t_cmd(&home)
+        .env("CR1T_FOLLOW_MAX_RETRIES", "2")
+        .env("CR1T_FOLLOW_RETRY_INITIAL_MS", "10")
+        .env("CR1T_FOLLOW_RETRY_MAX_DELAY_MS", "20")
+        .args(["runs", "-p", "p1", "logs", "r1", "--follow"])
+        .timeout(std::time::Duration::from_secs(5))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("(1/2)"))
+        .stderr(predicate::str::contains("(2/2)"))
+        .stderr(predicate::str::contains("gave up after 2 retries"));
+
+    handle.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn test_logs_without_follow_does_not_retry_transient_error() {
+    let home = TempDir::new().unwrap();
+    let replies = vec![MockReply::Http {
+        status: "503 Service Unavailable",
+        body: serde_json::json!({ "error": { "message": "unavailable", "status": 503 } })
+            .to_string(),
+    }];
+
+    let (url, seen, handle) = spawn_scripted_server(replies);
+    write_url_context(&home, &url);
+
+    cr1t_cmd(&home)
+        .env("CR1T_FOLLOW_RETRY_INITIAL_MS", "10")
+        .args(["runs", "-p", "p1", "logs", "r1"])
+        .timeout(std::time::Duration::from_secs(5))
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("retrying").not());
+
+    handle.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

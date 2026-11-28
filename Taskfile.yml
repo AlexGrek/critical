@@ -137,6 +137,24 @@ tasks:
     desc: Build the cr1t CLI binary only
     cmd: cargo build --bin cr1t
 
+  install:
+    desc: Build and install the cr1t CLI binary locally (INSTALL_DIR=~/.local/bin)
+    aliases: [cli:install]
+    cmd: |
+      #!/usr/bin/env bash
+      set -e
+      dir="{{.INSTALL_DIR}}"
+      dir="${dir:-${INSTALL_DIR:-$HOME/.local/bin}}"
+      echo ">>> Building {{.CLI_BIN}} (release)..."
+      cargo build --release --bin {{.CLI_BIN}}
+      mkdir -p "$dir"
+      install -m 755 "target/release/{{.CLI_BIN}}" "$dir/{{.CLI_BIN}}"
+      echo ">>> Installed {{.CLI_BIN}} to $dir/{{.CLI_BIN}}"
+      case ":$PATH:" in
+        *":$dir:"*) ;;
+        *) echo ">>> WARN: $dir is not in PATH — add 'export PATH=\"$dir:\$PATH\"' to your shell profile" ;;
+      esac
+
   build:frontend:
     desc: Production build of the frontend
     dir: '{{.FRONTEND_DIR}}'

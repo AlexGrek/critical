@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use reqwest::multipart::{Form, Part};
@@ -24,7 +26,13 @@ pub fn to_singular_kind(kind: &str) -> &str {
 
 /// Resource kinds that are project-scoped (accessed via /v1/projects/{project}/{kind}).
 /// These kinds cannot be listed/fetched via the global /v1/global/{kind} endpoint.
-const SCOPED_KINDS: &[&str] = &["ticketgroups", "tickets", "secrets", "pipelines", "pipeline_runs"];
+const SCOPED_KINDS: &[&str] = &[
+    "ticketgroups",
+    "tickets",
+    "secrets",
+    "pipelines",
+    "pipeline_runs",
+];
 
 /// Returns true if `kind` (plural form) is a project-scoped resource.
 pub fn is_scoped_kind(kind: &str) -> bool {
@@ -54,11 +62,71 @@ struct ApiErrorDetail {
     status: u16,
 }
 
+/// Structured HTTP error preserving the status code so callers (such as `--follow`
+/// log polling) can distinguish transient server errors (408/429/5xx) from permanent
+/// client errors (400/401/403/404/etc.).
+#[derive(Debug)]
+pub struct HttpStatusError {
+    pub status: reqwest::StatusCode,
+    pub message: Option<String>,
+}
+
+impl std::fmt::Display for HttpStatusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.message {
+            Some(message) => write!(f, "{message} ({})", self.status),
+            None => write!(f, "request failed with status {}", self.status),
+        }
+    }
+}
+
+impl std::error::Error for HttpStatusError {}
+
+/// Returns `true` if `err` represents a transient transport or server failure worth
+/// retrying on idempotent polling requests (connection/TLS/timeout/body errors,
+/// 408 Request Timeout, 429 Too Many Requests, or 5xx server errors).
+pub fn is_transient_error(err: &anyhow::Error) -> bool {
+    for cause in err.chain() {
+        if let Some(status_err) = cause.downcast_ref::<HttpStatusError>() {
+            let status = status_err.status;
+            return status.is_server_error()
+                || status == reqwest::StatusCode::REQUEST_TIMEOUT
+                || status == reqwest::StatusCode::TOO_MANY_REQUESTS;
+        }
+        if let Some(req_err) = cause.downcast_ref::<reqwest::Error>() {
+            return !req_err.is_builder() && !req_err.is_redirect();
+        }
+    }
+    false
+}
+
+fn default_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .pool_idle_timeout(Duration::from_secs(15))
+            .tcp_keepalive(Duration::from_secs(15))
+            .build()
+            .expect("failed to build HTTP client")
+    })
+}
+
+async fn response_error(resp: reqwest::Response) -> anyhow::Error {
+    let status = resp.status();
+    let message = resp
+        .json::<ApiErrorBody>()
+        .await
+        .ok()
+        .map(|body| body.error.message);
+    HttpStatusError { status, message }.into()
+}
+
 pub async fn login(base_url: &str, user: &str, password: &str) -> Result<LoginResponse> {
     let url = format!("{}/api/v1/login", base_url.trim_end_matches('/'));
 
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = default_client()
         .post(&url)
         .json(&LoginRequest {
             user: user.to_string(),
@@ -107,8 +175,7 @@ pub async fn try_get_kind(
         kind,
         id
     );
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = default_client()
         .get(&url)
         .header("Authorization", format!("Bearer {}", token))
         .send()
@@ -120,11 +187,7 @@ pub async fn try_get_kind(
     if resp.status().is_success() {
         return Ok(Some(resp.json::<Value>().await?));
     }
-    let status = resp.status();
-    match resp.json::<ApiErrorBody>().await {
-        Ok(body) => bail!("{} ({})", body.error.message, status),
-        Err(_) => bail!("request failed with status {}", status),
-    }
+    Err(response_error(resp).await)
 }
 
 pub async fn apply_object(
@@ -178,6 +241,7 @@ pub async fn get_scoped_kind(
 }
 
 /// Fetch a scoped resource, returning `None` if it does not exist (404).
+/// Other HTTP errors are returned as `Err`.
 pub async fn try_get_scoped_kind(
     base_url: &str,
     token: &str,
@@ -192,8 +256,7 @@ pub async fn try_get_scoped_kind(
         kind,
         id
     );
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = default_client()
         .get(&url)
         .header("Authorization", format!("Bearer {}", token))
         .send()
@@ -205,11 +268,7 @@ pub async fn try_get_scoped_kind(
     if resp.status().is_success() {
         return Ok(Some(resp.json::<Value>().await?));
     }
-    let status = resp.status();
-    match resp.json::<ApiErrorBody>().await {
-        Ok(body) => bail!("{} ({})", body.error.message, status),
-        Err(_) => bail!("request failed with status {}", status),
-    }
+    Err(response_error(resp).await)
 }
 
 pub async fn apply_scoped_object(
@@ -242,20 +301,16 @@ pub async fn update_scoped_object(
         "{}/api/v1/projects/{project}/{kind}/{id}",
         base_url.trim_end_matches('/')
     );
-    let response = reqwest::Client::new()
+    let response = default_client()
         .put(url)
         .bearer_auth(token)
         .json(&body)
         .send()
         .await?;
-    let status = response.status();
-    if status.is_success() {
+    if response.status().is_success() {
         return Ok(response.json().await?);
     }
-    match response.json::<ApiErrorBody>().await {
-        Ok(body) => bail!("{} ({})", body.error.message, status),
-        Err(_) => bail!("request failed with status {}", status),
-    }
+    Err(response_error(response).await)
 }
 
 pub async fn delete_scoped_object(
@@ -272,19 +327,15 @@ pub async fn delete_scoped_object(
         kind,
         id
     );
-    let response = reqwest::Client::new()
+    let response = default_client()
         .delete(url)
         .bearer_auth(token)
         .send()
         .await?;
-    let status = response.status();
-    if status.is_success() {
+    if response.status().is_success() {
         return Ok(());
     }
-    match response.json::<ApiErrorBody>().await {
-        Ok(body) => bail!("{} ({})", body.error.message, status),
-        Err(_) => bail!("request failed with status {}", status),
-    }
+    Err(response_error(response).await)
 }
 
 // ─── graphical media & project images API ───────────────────────────────────
@@ -345,14 +396,10 @@ pub async fn download_project_image(
         .bearer_auth(token)
         .send()
         .await?;
-    let status = resp.status();
-    if status.is_success() {
+    if resp.status().is_success() {
         Ok(resp.bytes().await?.to_vec())
     } else {
-        match resp.json::<ApiErrorBody>().await {
-            Ok(body) => bail!("{} ({})", body.error.message, status),
-            Err(_) => bail!("request failed with status {}", status),
-        }
+        Err(response_error(resp).await)
     }
 }
 
@@ -384,14 +431,10 @@ async fn post_multipart_file(url: &str, token: &str, file_path: &Path) -> Result
         .send()
         .await?;
 
-    let status = resp.status();
-    if status.is_success() {
+    if resp.status().is_success() {
         Ok(resp.json::<Value>().await?)
     } else {
-        match resp.json::<ApiErrorBody>().await {
-            Ok(err_body) => bail!("{} ({})", err_body.error.message, status),
-            Err(_) => bail!("request failed with status {}", status),
-        }
+        Err(response_error(resp).await)
     }
 }
 
@@ -402,7 +445,12 @@ pub async fn debug_events(base_url: &str, token: &str) -> Result<Value> {
 }
 
 fn project_url(base_url: &str, project: &str, rest: &str) -> String {
-    format!("{}/api/v1/projects/{}/{}", base_url.trim_end_matches('/'), project, rest)
+    format!(
+        "{}/api/v1/projects/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        rest
+    )
 }
 
 /// Steps and pipelines defined by a pipeline's script.
@@ -413,7 +461,11 @@ pub async fn pipeline_entries(
     id: &str,
     branch: Option<&str>,
 ) -> Result<Value> {
-    let mut url = reqwest::Url::parse(&project_url(base_url, project, &format!("pipelines/{id}/entries")))?;
+    let mut url = reqwest::Url::parse(&project_url(
+        base_url,
+        project,
+        &format!("pipelines/{id}/entries"),
+    ))?;
     if let Some(branch) = branch {
         url.query_pairs_mut().append_pair("branch", branch);
     }
@@ -433,10 +485,20 @@ pub async fn start_pipeline_run(
     if let Some(branch) = branch {
         body["branch"] = serde_json::json!(branch);
     }
-    post_authenticated(&project_url(base_url, project, &format!("pipelines/{id}/runs")), token, body).await
+    post_authenticated(
+        &project_url(base_url, project, &format!("pipelines/{id}/runs")),
+        token,
+        body,
+    )
+    .await
 }
 
-pub async fn cancel_pipeline_run(base_url: &str, token: &str, project: &str, run: &str) -> Result<Value> {
+pub async fn cancel_pipeline_run(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    run: &str,
+) -> Result<Value> {
     let url = project_url(base_url, project, &format!("pipeline_runs/{run}/cancel"));
     post_authenticated(&url, token, serde_json::json!({})).await
 }
@@ -451,13 +513,16 @@ pub async fn pipeline_run_log(
     call: usize,
     offset: usize,
 ) -> Result<Value> {
-    let url = project_url(base_url, project, &format!("pipeline_runs/{run}/logs/{step}/{call}?offset={offset}"));
+    let url = project_url(
+        base_url,
+        project,
+        &format!("pipeline_runs/{run}/logs/{step}/{call}?offset={offset}"),
+    );
     fetch_authenticated(&url, token).await
 }
 
 async fn post_authenticated(url: &str, token: &str, body: Value) -> Result<Value> {
-    let client = reqwest::Client::new();
-    let resp = client
+    let resp = default_client()
         .post(url)
         .header("Authorization", format!("Bearer {}", token))
         .json(&body)
@@ -467,11 +532,21 @@ async fn post_authenticated(url: &str, token: &str, body: Value) -> Result<Value
     if resp.status().is_success() {
         Ok(resp.json::<Value>().await?)
     } else {
-        let status = resp.status();
-        match resp.json::<ApiErrorBody>().await {
-            Ok(err_body) => bail!("{} ({})", err_body.error.message, status),
-            Err(_) => bail!("request failed with status {}", status),
-        }
+        Err(response_error(resp).await)
+    }
+}
+
+async fn fetch_authenticated(url: &str, token: &str) -> Result<Value> {
+    let resp = default_client()
+        .get(url)
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .await?;
+
+    if resp.status().is_success() {
+        Ok(resp.json::<Value>().await?)
+    } else {
+        Err(response_error(resp).await)
     }
 }
 
@@ -512,23 +587,52 @@ mod tests {
         assert!(!is_scoped_kind("users"));
         assert!(!is_scoped_kind("projects"));
     }
-}
 
-async fn fetch_authenticated(url: &str, token: &str) -> Result<Value> {
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(url)
-        .header("Authorization", format!("Bearer {}", token))
-        .send()
-        .await?;
+    #[test]
+    fn transient_error_classification() {
+        use reqwest::StatusCode;
 
-    if resp.status().is_success() {
-        Ok(resp.json::<Value>().await?)
-    } else {
-        let status = resp.status();
-        match resp.json::<ApiErrorBody>().await {
-            Ok(body) => bail!("{} ({})", body.error.message, status),
-            Err(_) => bail!("request failed with status {}", status),
+        for status in [
+            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::BAD_GATEWAY,
+            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::GATEWAY_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::REQUEST_TIMEOUT,
+        ] {
+            let err: anyhow::Error = HttpStatusError {
+                status,
+                message: None,
+            }
+            .into();
+            assert!(is_transient_error(&err), "{status} should be transient");
+            assert!(
+                is_transient_error(&err.context("wrapped")),
+                "wrapped {status} should still be transient"
+            );
         }
+
+        for status in [
+            StatusCode::BAD_REQUEST,
+            StatusCode::UNAUTHORIZED,
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::CONFLICT,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ] {
+            let err: anyhow::Error = HttpStatusError {
+                status,
+                message: Some("nope".into()),
+            }
+            .into();
+            assert!(
+                !is_transient_error(&err),
+                "{status} should NOT be transient"
+            );
+            assert_eq!(err.to_string(), format!("nope ({status})"));
+        }
+
+        let plain = anyhow::anyhow!("schema mismatch");
+        assert!(!is_transient_error(&plain));
     }
 }
