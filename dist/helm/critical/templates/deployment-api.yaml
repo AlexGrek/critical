@@ -72,6 +72,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "critical.secretName" . }}
                   key: ROOT_PASSWORD
+            {{- with .Values.config.offloadmqUrl }}
+            - name: OFFLOADMQ_URL
+              value: {{ . | quote }}
+            - name: OFFLOADMQ_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "critical.secretName" $ }}
+                  key: OFFLOADMQ_API_KEY
+                  optional: true
+            {{- end }}
           {{- with .Values.api.livenessProbe }}
           livenessProbe:
             {{- toYaml . | nindent 12 }}

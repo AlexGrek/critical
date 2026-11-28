@@ -95,11 +95,14 @@ secrets:
   dbPassword: "changeme"
   jwtSecret: "change-me-in-production"
   projectSecretsKey: ""
+  # OffloadMQ client API key (pipelines). Used only when config.offloadmqUrl is set.
+  offloadmqApiKey: ""
   rootPassword: "changeme"
 
 # Use an existing Secret instead of creating one.
 # The Secret must contain keys: DB_PASSWORD, JWT_SECRET, ROOT_PASSWORD
-# Add PROJECT_SECRETS_KEY to enable writes to project secrets.
+# Add PROJECT_SECRETS_KEY to enable writes to project secrets, and
+# OFFLOADMQ_API_KEY (with config.offloadmqUrl) to enable pipelines.
 existingSecret: ""
 
 # --- Config (non-secret environment) ---
@@ -109,6 +112,9 @@ config:
   # When arangodb.enabled=false, set this to your external DB URL.
   # When arangodb.enabled=true, this is auto-generated (http://<release>-arangodb:8529).
   dbConnectionString: ""
+  # OffloadMQ server root, e.g. https://offloadmq.alexgr.space. Empty = pipelines disabled.
+  # The client key comes from the Secret's OFFLOADMQ_API_KEY.
+  offloadmqUrl: ""
 
 # --- Ingress ---
 ingress:

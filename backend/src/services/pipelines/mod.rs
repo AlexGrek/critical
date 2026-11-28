@@ -201,7 +201,7 @@ mod tests {
                 env({ A: 1, GLOBAL: null });
                 const git = checkout();
                 if (GIT_COMMIT !== "abc" || git.GIT_BRANCH !== "main") throw new Error("git vars");
-                run("echo after", { env: { B: "x" }, timeout: 60 });
+                run("echo after", { env: { B: "x" }, timeout: 60, runner: " 01AGENT " });
             }"#,
             "s",
         );
@@ -211,6 +211,8 @@ mod tests {
         assert_eq!(calls[0]["env"], json!({ "GLOBAL": "top" }));
         assert_eq!(calls[1]["pre"], "git fetch\n");
         assert_eq!(calls[1]["timeout"], 60);
+        assert_eq!(calls[0]["runner"], Value::Null);
+        assert_eq!(calls[1]["runner"], "01AGENT");
         assert_eq!(calls[1]["env"]["A"], "1");
         assert_eq!(calls[1]["env"]["GLOBAL"], Value::Null);
         assert_eq!(calls[1]["env"]["B"], "x");
@@ -232,6 +234,10 @@ mod tests {
 
         let (result, _) = run_step("function s() { if (typeof __crit_host !== 'undefined') throw new Error('leak') }", "s");
         result.unwrap();
+
+        let (result, requests) = run_step("function s() { run('x', { runner: ' ' }) }", "s");
+        assert!(matches!(&result, Err(JavaScriptError::Execution(m)) if m.contains("runner")), "{result:?}");
+        assert!(shells(&requests).is_empty());
 
         let (result, _) = run_step("function s() { env('1BAD', 'x') }", "s");
         assert!(matches!(&result, Err(JavaScriptError::Execution(m)) if m.contains("1BAD")), "{result:?}");

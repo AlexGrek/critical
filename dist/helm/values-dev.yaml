@@ -21,3 +21,10 @@ ingress:
       hosts:
         - critical-dev.alexgr.space
         - api.critical-dev.alexgr.space
+
+config:
+  offloadmqUrl: https://offloadmq.alexgr.space
+
+# Keep the API, frontend and ArangoDB on one Hetzner worker.
+nodeSelector:
+  kubernetes.io/hostname: ubuntu-4gb-hel1-2

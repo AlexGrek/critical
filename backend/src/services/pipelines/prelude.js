@@ -65,6 +65,9 @@
     if (opts.timeout !== undefined && !(Number.isInteger(opts.timeout) && opts.timeout > 0)) {
       throw new TypeError("timeout must be a positive integer number of seconds");
     }
+    if (opts.runner !== undefined && !(typeof opts.runner === "string" && opts.runner.trim() !== "")) {
+      throw new TypeError("runner must be a non-empty agent id string");
+    }
     const env = Object.assign({}, vars, envValues(opts.env, "env option"));
     const r = call("shell", {
       function: fn,
@@ -73,6 +76,7 @@
       pre: String(g._PRE_SCRIPT || ""),
       env: env,
       timeout: opts.timeout === undefined ? null : opts.timeout,
+      runner: opts.runner === undefined ? null : opts.runner.trim(),
     });
     const result = {
       stdout: r.stdout,

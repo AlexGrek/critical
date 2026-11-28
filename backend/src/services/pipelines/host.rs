@@ -136,6 +136,9 @@ struct ShellArgs {
     env: BTreeMap<String, Option<String>>,
     #[serde(default)]
     timeout: Option<u64>,
+    /// OffloadMQ agent id to pin the task to (`payload.runner`).
+    #[serde(default)]
+    runner: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -285,17 +288,22 @@ impl StepHandler {
         let mut credentials = self.ctx.credentials.clone();
         credentials.extend(auth_credentials);
 
+        let mut payload = json!({
+            "command": format!("{}{}", args.pre, args.command),
+            "strict": true,
+            "workspace": "critical/${rand}",
+            "cleanup": "auto",
+            "env": env,
+            "inherit_env": true,
+            "credentials": credentials,
+        });
+        if let Some(runner) = &args.runner {
+            payload["runner"] = json!(runner);
+        }
+
         TaskRequest {
             capability: args.cap.clone(),
-            payload: json!({
-                "command": format!("{}{}", args.pre, args.command),
-                "strict": true,
-                "workspace": "critical/${rand}",
-                "cleanup": "auto",
-                "env": env,
-                "inherit_env": true,
-                "credentials": credentials,
-            }),
+            payload,
             runtime_secs: Some(args.timeout.unwrap_or(self.ctx.settings.shell_timeout_secs)),
             max_wait_secs: Some(self.ctx.settings.max_wait_secs),
             ..Default::default()

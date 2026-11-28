@@ -116,6 +116,12 @@ Options:
 | `allowFailure` | `false` | Return the result instead of throwing |
 | `timeout` | 1800 | Seconds the command may run (`runtimeSecs`) |
 | `env` | `{}` | Extra variables for this call only |
+| `runner` | — | OffloadMQ agent id: only that agent may run the call (`payload.runner`). Without it, any online agent with the capability can. |
+
+```js
+const BUILDER = "01M8FA5JP53HTEEPP49ZK827G8"   // Linux build box
+bash("docker buildx build …", { runner: BUILDER })
+```
 
 ### `checkout(options?)`
 
