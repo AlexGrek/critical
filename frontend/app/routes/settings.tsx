@@ -35,7 +35,12 @@ import {
   Info,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
-import type { PrincipalMap } from "~/lib/principals";
+import {
+  principalAvatarUrl,
+  principalWallpaperUrl,
+  uploadPrincipalMedia,
+  type PrincipalMap,
+} from "~/lib/principals";
 
 // ---------------------------------------------------------------------------
 // API types
@@ -416,7 +421,7 @@ function ProfileTab({
 }
 
 // ---------------------------------------------------------------------------
-// Avatar tab
+// Avatar & Wallpaper tab
 // ---------------------------------------------------------------------------
 
 type UploadState =
@@ -438,9 +443,15 @@ function AvatarTab({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragCounter = useRef(0);
 
+  const [wallpaperUploading, setWallpaperUploading] = useState(false);
+  const [wallpaperError, setWallpaperError] = useState<string | null>(null);
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
+
   const name = user.personal?.name?.trim() || "";
   const letters = initials(name);
   const color = avatarColor(user.id);
+  const avatarHdUrl = principalAvatarUrl("user", user.avatar_ulid, "hd");
+  const wallpaperHdUrl = principalWallpaperUrl("user", user.wallpaper_ulid, "hd");
 
   const acceptFile = useCallback((file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -490,35 +501,20 @@ function AvatarTab({
 
   const handleUpload = useCallback(async () => {
     if (state.phase !== "preview") return;
-    const { file } = state;
+    const { file, previewUrl } = state;
 
     setState({ phase: "uploading" });
 
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-
-      const res = await fetch(
-        `/api/v1/global/users/${user.id}/upload/avatar`,
-        { method: "POST", body: fd }
-      );
-
-      if (!res.ok) {
-        let msg = `Upload failed (${res.status})`;
-        try {
-          const j = await res.json() as Record<string, unknown>;
-          if (typeof j.error === "string") msg = j.error;
-          else if (typeof j.message === "string") msg = j.message;
-        } catch { /* ignore */ }
-        setState({ phase: "error", message: msg });
-        return;
-      }
-
+      await uploadPrincipalMedia("users", user.id, "avatar", file);
+      URL.revokeObjectURL(previewUrl);
       setState({ phase: "done" });
-      // Give the backend a moment to process the image, then refresh
-      setTimeout(onUploaded, 800);
+      onUploaded();
     } catch (err) {
-      setState({ phase: "error", message: String(err) });
+      setState({
+        phase: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }, [state, user.id, onUploaded]);
 
@@ -527,197 +523,301 @@ function AvatarTab({
     setState({ phase: "idle" });
   }, [state]);
 
+  const handleWallpaperChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      if (!file.type.startsWith("image/")) {
+        setWallpaperError("Please select an image file (JPEG, PNG, or WebP).");
+        return;
+      }
+      setWallpaperUploading(true);
+      setWallpaperError(null);
+      try {
+        await uploadPrincipalMedia("users", user.id, "wallpaper", file);
+        onUploaded();
+      } catch (err) {
+        setWallpaperError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setWallpaperUploading(false);
+      }
+    },
+    [user.id, onUploaded]
+  );
+
   return (
-    <div className="flex flex-col lg:flex-row gap-6 w-full">
-      {/* Current avatar */}
-      <Card className="lg:w-56 shrink-0 flex flex-col items-center gap-4 p-6">
-        <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 self-start">
-          Current
-        </p>
-        {user.avatar_ulid ? (
-          <img
-            src={`/api/v1/static/user_avatars/${user.avatar_ulid}_hd.webp`}
-            alt={name || user.id}
-            className="w-28 h-28 rounded-(--radius-component-lg) object-cover"
-            data-testid="avatar-current-image"
-          />
-        ) : letters ? (
-          <div
-            className={cn(
-              "w-28 h-28 rounded-(--radius-component-lg) flex items-center justify-center",
-              "text-white text-4xl font-semibold select-none",
-              color
-            )}
-            data-testid="avatar-current-initials"
-          >
-            {letters}
-          </div>
-        ) : (
-          <div
-            className="w-28 h-28 rounded-(--radius-component-lg) flex items-center justify-center bg-gray-200 dark:bg-gray-700"
-            data-testid="avatar-current-placeholder"
-          >
-            <User2 className="w-12 h-12 text-gray-400 dark:text-gray-500" />
-          </div>
-        )}
-        <p className="text-xs text-gray-400 dark:text-gray-500 text-center break-all">
-          {name || user.id}
-        </p>
-      </Card>
-
-      {/* Upload area */}
-      <Card className="flex-1 min-w-0">
-        <CardContent className="py-6 flex flex-col gap-4">
-          <H2 className="text-base">Upload new avatar</H2>
-          <Paragraph variant="muted" className="text-sm">
-            JPEG, PNG, or WebP · max 5 MB · square images work best
-          </Paragraph>
-
-          {/* Drop zone */}
-          {state.phase !== "preview" && state.phase !== "uploading" && state.phase !== "done" && (
+    <div className="flex flex-col gap-6 w-full">
+      <div className="flex flex-col lg:flex-row gap-6 w-full">
+        {/* Current avatar */}
+        <Card className="lg:w-56 shrink-0 flex flex-col items-center gap-4 p-6">
+          <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 self-start">
+            Current
+          </p>
+          {avatarHdUrl ? (
+            <img
+              src={avatarHdUrl}
+              alt={name || user.id}
+              className="w-28 h-28 rounded-(--radius-component-lg) object-cover"
+              data-testid="avatar-current-image"
+            />
+          ) : letters ? (
             <div
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-              onClick={() => fileInputRef.current?.click()}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === "Enter" && fileInputRef.current?.click()}
-              aria-label="Drop zone — drag and drop an image here or click to select"
-              data-testid="avatar-dropzone"
               className={cn(
-                "flex flex-col items-center justify-center gap-3 cursor-pointer",
-                "h-44 border-2 border-dashed rounded-(--radius-component-lg)",
-                "transition-colors select-none",
-                dragging
-                  ? "border-primary-500 bg-primary-50 dark:bg-primary-950/30"
-                  : "border-gray-300 dark:border-gray-700 hover:border-primary-400 dark:hover:border-primary-600 hover:bg-gray-50 dark:hover:bg-gray-800/40"
+                "w-28 h-28 rounded-(--radius-component-lg) flex items-center justify-center",
+                "text-white text-4xl font-semibold select-none",
+                color
               )}
+              data-testid="avatar-current-initials"
             >
+              {letters}
+            </div>
+          ) : (
+            <div
+              className="w-28 h-28 rounded-(--radius-component-lg) flex items-center justify-center bg-gray-200 dark:bg-gray-700"
+              data-testid="avatar-current-placeholder"
+            >
+              <User2 className="w-12 h-12 text-gray-400 dark:text-gray-500" />
+            </div>
+          )}
+          <p className="text-xs text-gray-400 dark:text-gray-500 text-center break-all">
+            {name || user.id}
+          </p>
+        </Card>
+
+        {/* Upload area */}
+        <Card className="flex-1 min-w-0">
+          <CardContent className="py-6 flex flex-col gap-4">
+            <H2 className="text-base">Upload new avatar</H2>
+            <Paragraph variant="muted" className="text-sm">
+              JPEG, PNG, or WebP · max 5 MB · converted to optimized WebP
+            </Paragraph>
+
+            {/* Drop zone */}
+            {state.phase !== "preview" && state.phase !== "uploading" && state.phase !== "done" && (
               <div
+                onDragEnter={handleDragEnter}
+                onDragLeave={handleDragLeave}
+                onDragOver={handleDragOver}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === "Enter" && fileInputRef.current?.click()}
+                aria-label="Drop zone — drag and drop an image here or click to select"
+                data-testid="avatar-dropzone"
                 className={cn(
-                  "w-12 h-12 rounded-(--radius-component-lg) flex items-center justify-center",
+                  "flex flex-col items-center justify-center gap-3 cursor-pointer",
+                  "h-44 border-2 border-dashed rounded-(--radius-component-lg)",
+                  "transition-colors select-none",
                   dragging
-                    ? "bg-primary-100 dark:bg-primary-900/40"
-                    : "bg-gray-100 dark:bg-gray-800"
+                    ? "border-primary-500 bg-primary-50 dark:bg-primary-950/30"
+                    : "border-gray-300 dark:border-gray-700 hover:border-primary-400 dark:hover:border-primary-600 hover:bg-gray-50 dark:hover:bg-gray-800/40"
                 )}
               >
-                {dragging ? (
-                  <ImagePlus className="w-6 h-6 text-primary-600 dark:text-primary-400" />
-                ) : (
-                  <Upload className="w-6 h-6 text-gray-400 dark:text-gray-500" />
-                )}
-              </div>
-              <div className="text-center">
-                <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {dragging ? "Drop to select" : "Drag & drop an image here"}
-                </p>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                  or <span className="text-primary-600 dark:text-primary-400">click to browse</span>
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Hidden file input */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            className="sr-only"
-            onChange={handleFileChange}
-            data-testid="avatar-file-input"
-          />
-
-          {/* Preview */}
-          {state.phase === "preview" && (
-            <div className="flex flex-col gap-4" data-testid="avatar-preview">
-              <div className="flex items-center gap-4">
-                <img
-                  src={state.previewUrl}
-                  alt="Preview"
-                  className="w-24 h-24 rounded-(--radius-component-lg) object-cover border border-gray-200 dark:border-gray-700"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
-                    {state.file.name}
+                <div
+                  className={cn(
+                    "w-12 h-12 rounded-(--radius-component-lg) flex items-center justify-center",
+                    dragging
+                      ? "bg-primary-100 dark:bg-primary-900/40"
+                      : "bg-gray-100 dark:bg-gray-800"
+                  )}
+                >
+                  {dragging ? (
+                    <ImagePlus className="w-6 h-6 text-primary-600 dark:text-primary-400" />
+                  ) : (
+                    <Upload className="w-6 h-6 text-gray-400 dark:text-gray-500" />
+                  )}
+                </div>
+                <div className="text-center">
+                  <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                    {dragging ? "Drop to select" : "Drag & drop an image here"}
                   </p>
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                    {(state.file.size / 1024).toFixed(0)} KB
+                    or <span className="text-primary-600 dark:text-primary-400">click to browse</span>
                   </p>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleDiscard}
-                  data-testid="avatar-discard"
-                  className="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-                >
-                  <X className="w-4 h-4" />
-                </Button>
               </div>
-              <div className="flex gap-2">
-                <Button
-                  variant="primary"
-                  onClick={handleUpload}
-                  data-testid="avatar-upload-confirm"
-                >
-                  <Upload className="w-4 h-4 mr-2" />
-                  Upload avatar
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={handleDiscard}
-                  data-testid="avatar-upload-cancel"
-                >
-                  Cancel
-                </Button>
+            )}
+
+            {/* Hidden file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              onChange={handleFileChange}
+              data-testid="avatar-file-input"
+            />
+
+            {/* Preview */}
+            {state.phase === "preview" && (
+              <div className="flex flex-col gap-4" data-testid="avatar-preview">
+                <div className="flex items-center gap-4">
+                  <img
+                    src={state.previewUrl}
+                    alt="Preview"
+                    className="w-24 h-24 rounded-(--radius-component-lg) object-cover border border-gray-200 dark:border-gray-700"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+                      {state.file.name}
+                    </p>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      {(state.file.size / 1024).toFixed(0)} KB
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleDiscard}
+                    data-testid="avatar-discard"
+                    className="shrink-0 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                  >
+                    <X className="w-4 h-4" />
+                  </Button>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    variant="primary"
+                    onClick={handleUpload}
+                    data-testid="avatar-upload-confirm"
+                  >
+                    <Upload className="w-4 h-4 mr-2" />
+                    Upload avatar
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={handleDiscard}
+                    data-testid="avatar-upload-cancel"
+                  >
+                    Cancel
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* Uploading */}
-          {state.phase === "uploading" && (
-            <div
-              className="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400"
-              data-testid="avatar-uploading"
-            >
-              <Loader2 className="w-5 h-5 animate-spin text-primary-500" />
-              Uploading and processing…
-            </div>
-          )}
+            {/* Uploading */}
+            {state.phase === "uploading" && (
+              <div
+                className="flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400"
+                data-testid="avatar-uploading"
+              >
+                <Loader2 className="w-5 h-5 animate-spin text-primary-500" />
+                Uploading and converting to WebP…
+              </div>
+            )}
 
-          {/* Done */}
-          {state.phase === "done" && (
-            <div
-              className="flex items-center gap-2 text-sm text-green-600 dark:text-green-400"
-              data-testid="avatar-upload-done"
-            >
-              <CheckCircle2 className="w-5 h-5 shrink-0" />
-              Avatar uploaded! Processing in the background…
-            </div>
-          )}
-
-          {/* Error */}
-          {state.phase === "error" && (
-            <div
-              className="flex items-start gap-2 text-sm text-red-600 dark:text-red-400"
-              data-testid="avatar-upload-error"
-            >
-              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-medium">Upload failed</p>
-                <p className="text-xs mt-0.5">{state.message}</p>
+            {/* Done */}
+            {state.phase === "done" && (
+              <div
+                className="flex items-center justify-between gap-2 text-sm text-green-600 dark:text-green-400"
+                data-testid="avatar-upload-done"
+              >
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  Avatar updated!
+                </span>
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => setState({ phase: "idle" })}
-                  className="mt-2 text-red-600 dark:text-red-400 hover:text-red-800"
                 >
-                  Try again
+                  Upload another
                 </Button>
               </div>
+            )}
+
+            {/* Error */}
+            {state.phase === "error" && (
+              <div
+                className="flex items-start gap-2 text-sm text-red-600 dark:text-red-400"
+                data-testid="avatar-upload-error"
+              >
+                <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-medium">Upload failed</p>
+                  <p className="text-xs mt-0.5">{state.message}</p>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setState({ phase: "idle" })}
+                    className="mt-2 text-red-600 dark:text-red-400 hover:text-red-800"
+                  >
+                    Try again
+                  </Button>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Wallpaper section */}
+      <Card className="w-full" data-testid="wallpaper-card">
+        <CardContent className="py-6 flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div>
+              <H2 className="text-base">Profile wallpaper</H2>
+              <Paragraph variant="muted" className="text-sm">
+                JPEG, PNG, or WebP · max 10 MB · wide 16:9 images work best
+              </Paragraph>
+            </div>
+            <div>
+              <input
+                ref={wallpaperInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                className="sr-only"
+                onChange={handleWallpaperChange}
+                data-testid="wallpaper-file-input"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={wallpaperUploading}
+                onClick={() => wallpaperInputRef.current?.click()}
+                data-testid="wallpaper-upload-button"
+              >
+                {wallpaperUploading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Uploading…
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4 mr-2" />
+                    Upload wallpaper
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+
+          {wallpaperError && (
+            <div
+              className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400"
+              data-testid="wallpaper-upload-error"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              {wallpaperError}
+            </div>
+          )}
+
+          {wallpaperHdUrl ? (
+            <img
+              src={wallpaperHdUrl}
+              alt="Profile wallpaper"
+              className="w-full h-40 object-cover rounded-(--radius-component-lg) border border-gray-200 dark:border-gray-800"
+              data-testid="wallpaper-current-image"
+            />
+          ) : (
+            <div
+              className="w-full h-28 rounded-(--radius-component-lg) border border-dashed border-gray-200 dark:border-gray-800 flex items-center justify-center text-xs text-gray-400 dark:text-gray-500"
+              data-testid="wallpaper-empty"
+            >
+              No wallpaper set
             </div>
           )}
         </CardContent>
@@ -1049,7 +1149,7 @@ function FormField({
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
   return (
     <div className="min-h-screen bg-white dark:bg-gray-900 flex items-center justify-center px-4">
-      <Card className="max-w-md w-full p-6">
+      <Card className="max-w-96 w-full p-6">
         <div className="flex items-center gap-3 mb-3">
           <AlertCircle className="w-5 h-5 text-red-500" />
           <span className="font-medium text-gray-900 dark:text-gray-100">

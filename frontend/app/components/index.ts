@@ -32,3 +32,13 @@ export { PrincipalChip } from "./PrincipalChip";
 export type { PrincipalChipProps } from "./PrincipalChip";
 
 export { Select } from "./Select";
+export {
+  TicketDescriptionEditor,
+  TicketDescriptionView,
+  uploadProjectImage,
+} from "./TicketDescription";
+export type {
+  TicketDescriptionEditorProps,
+  TicketDescriptionViewProps,
+  UploadedProjectImage,
+} from "./TicketDescription";

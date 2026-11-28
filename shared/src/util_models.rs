@@ -78,7 +78,6 @@ impl AccessControlStore {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Soft deletion (replaces LifecycleState)
 // ---------------------------------------------------------------------------
@@ -189,7 +188,7 @@ pub struct FullResource {
 // ---------------------------------------------------------------------------
 
 /// Tracks a raw uploaded image that is pending background processing.
-/// Stored in `unprocessed_images` collection; hard-deleted when processing completes or fails.
+/// Legacy collection retained for backwards compatibility; conversions now run inline.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct UnprocessedImage {
     #[serde(rename = "_key")]
@@ -203,30 +202,48 @@ pub struct UnprocessedImage {
     pub created_at: DateTime<Utc>,
 }
 
-/// Resolved URIs (filenames, no directory prefix) for the two sizes of a processed image.
+/// Resolved URIs (filenames, no directory prefix) for the stored variants of a processed image.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PersistentFileUri {
-    /// HD variant filename, e.g. `01jz..._hd.webp`.
+    /// Largest / master variant filename, e.g. `01jz..._hd.webp` or `01jz..._scaled.webp`.
     pub hd: String,
     /// Thumbnail variant filename, e.g. `01jz..._thumb.webp`.
     pub thumb: String,
+    /// Mid-sized preview variant filename (project attachments), e.g. `01jz..._preview.webp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    /// Compact inline variant filename (project attachments), e.g. `01jz..._small.webp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small: Option<String>,
 }
 
-/// Persistent record for a fully processed, stored image file.
+/// Persistent record for a fully processed, stored WebP image set.
 /// Stored in `persistent_files` collection; survives as long as the file is live.
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct PersistentFile {
     #[serde(rename = "_key")]
     pub id: String,
-    /// Object-store subdirectory that owns this file (`user_avatars` or `user_wallpapers`).
+    /// Object-store subdirectory that owns this file (e.g. `user_avatars`, `project_images`).
     pub category: String,
-    /// Always `"principal"` for now; reserved for future relation types.
+    /// `"principal"` for principal avatars/wallpapers, `"project"` for project attachments.
     pub relation_type: String,
-    /// Owner principal ID (e.g. `u_alice`).
+    /// Owner principal ID (e.g. `u_alice` or target principal).
     pub owner: String,
+    /// Parent project `_key` when `relation_type == "project"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// Sanitized original upload filename when provided by client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_filename: Option<String>,
+    /// Master derivative width in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Master derivative height in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
     /// Always `"webp"`.
     pub format: String,
-    /// Available size variants: `["hd", "thumb"]`.
+    /// Available size variants (`["hd", "thumb"]` or `["large", "preview", "small", "thumb"]`).
     pub sizes: Vec<String>,
     /// Combined byte size of all stored variants.
     pub total_size_bytes: u64,

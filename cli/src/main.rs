@@ -66,7 +66,12 @@ enum Commands {
         id: Option<String>,
 
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
 
         /// Open interactive fuzzy-select (arrow keys + Enter to choose, type to filter)
@@ -123,6 +128,21 @@ enum Commands {
         action: SecretsAction,
     },
 
+    /// Manage project-scoped WebP image attachments
+    Images {
+        /// Project ID
+        #[arg(short = 'p', long)]
+        project: String,
+        #[command(subcommand)]
+        action: ImagesAction,
+    },
+
+    /// Manage principal media (avatars and wallpapers)
+    Media {
+        #[command(subcommand)]
+        action: MediaAction,
+    },
+
     /// Debug and introspection commands (requires godmode)
     Debug {
         #[command(subcommand)]
@@ -175,6 +195,71 @@ enum SecretsAction {
 }
 
 #[derive(Subcommand)]
+enum ImagesAction {
+    /// List uploaded WebP images in the project
+    List {
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
+        output: OutputFormat,
+    },
+    /// Upload an image (JPEG, PNG, or WebP) and convert to WebP derivatives
+    Upload {
+        /// Path to image file
+        file: PathBuf,
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
+        output: OutputFormat,
+    },
+    /// Download a WebP derivative for a project image
+    Download {
+        /// Image ULID
+        id: String,
+        /// Size variant: small (default), preview, large, or thumb
+        #[arg(short = 's', long = "size")]
+        size: Option<String>,
+        /// Output file path
+        #[arg(short = 'O', long = "output-file", value_name = "PATH")]
+        output_file: PathBuf,
+    },
+    /// Delete a project image and all its WebP derivatives
+    Delete {
+        /// Image ULID
+        id: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MediaAction {
+    /// Upload an avatar or wallpaper for a principal (users, groups, service_accounts, pipeline_accounts)
+    Upload {
+        /// Principal kind — singular or plural (e.g. user, users, group, groups, service_account, pipeline_account)
+        kind: String,
+        /// Principal ID (e.g. u_alice, g_engineering, sa_bot, pa_ci)
+        id: String,
+        /// Media slot: avatar or wallpaper
+        upload_type: String,
+        /// Path to image file (JPEG, PNG, or WebP)
+        file: PathBuf,
+        /// Output format
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
+        output: OutputFormat,
+    },
+}
+
+#[derive(Subcommand)]
 enum TicketGroupsAction {
     /// List ticket groups in a project
     List {
@@ -182,7 +267,12 @@ enum TicketGroupsAction {
         #[arg(short = 'p', long = "project")]
         project: String,
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
         /// Open interactive fuzzy-select
         #[arg(short = 'i', long = "interactive")]
@@ -196,7 +286,12 @@ enum TicketGroupsAction {
         /// Ticket group ID
         id: String,
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
     },
     /// Describe a ticket group in full YAML (with kind field)
@@ -214,7 +309,12 @@ enum DebugAction {
     /// Show recent events from the event log
     Events {
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
     },
 }
@@ -235,7 +335,12 @@ enum GroupsAction {
     /// List all groups
     List {
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
     },
     /// Describe a group in full YAML
@@ -250,7 +355,12 @@ enum UsersAction {
     /// List all users
     List {
         /// Output format
-        #[arg(short = 'o', long = "output", value_name = "FORMAT", default_value = "table")]
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "FORMAT",
+            default_value = "table"
+        )]
         output: OutputFormat,
     },
     /// Describe a user in full YAML
@@ -278,7 +388,12 @@ async fn main() {
             UsersAction::List { output } => commands::gitops::list_users(output).await,
             UsersAction::Describe { id } => commands::gitops::describe_user(&id).await,
         },
-        Commands::Get { kind, id, output, interactive } => match id {
+        Commands::Get {
+            kind,
+            id,
+            output,
+            interactive,
+        } => match id {
             Some(id) => commands::gitops::get_resource(&kind, &id, output).await,
             None => commands::gitops::list_resources(&kind, output, interactive).await,
         },
@@ -286,18 +401,25 @@ async fn main() {
         Commands::Edit { kind, id } => commands::edit::run(&kind, &id).await,
         Commands::Apply { filename } => commands::apply::run(filename.as_deref()).await,
         Commands::TicketGroups { action } => match action {
-            TicketGroupsAction::List { project, output, interactive } => {
-                commands::gitops::list_ticket_groups(&project, output, interactive).await
-            }
-            TicketGroupsAction::Get { project, id, output } => {
-                commands::gitops::get_ticket_group(&project, &id, output).await
-            }
+            TicketGroupsAction::List {
+                project,
+                output,
+                interactive,
+            } => commands::gitops::list_ticket_groups(&project, output, interactive).await,
+            TicketGroupsAction::Get {
+                project,
+                id,
+                output,
+            } => commands::gitops::get_ticket_group(&project, &id, output).await,
             TicketGroupsAction::Describe { project, id } => {
                 commands::gitops::describe_ticket_group(&project, &id).await
             }
         },
         Commands::Tickets { project, action } => match action {
-            TicketsAction::List { output, interactive } => {
+            TicketsAction::List {
+                output,
+                interactive,
+            } => {
                 if interactive {
                     commands::gitops::list_scoped_interactive(&project, "tickets").await
                 } else {
@@ -310,7 +432,9 @@ async fn main() {
             TicketsAction::Describe { id } => {
                 commands::gitops::describe_scoped_impl(&project, "tickets", &id).await
             }
-            TicketsAction::Edit { id } => commands::edit::run_scoped(&project, "tickets", &id).await,
+            TicketsAction::Edit { id } => {
+                commands::edit::run_scoped(&project, "tickets", &id).await
+            }
             TicketsAction::Transition { id, status } => {
                 commands::gitops::transition_ticket(&project, &id, &status).await
             }
@@ -327,9 +451,34 @@ async fn main() {
                 commands::gitops::describe_scoped_impl(&project, "secrets", &id).await
             }
             SecretsAction::Delete { id } => match context::require_current() {
-                Ok(ctx) => api::delete_scoped_object(&ctx.url, &ctx.token, &project, "secrets", &id).await,
+                Ok(ctx) => {
+                    api::delete_scoped_object(&ctx.url, &ctx.token, &project, "secrets", &id).await
+                }
                 Err(error) => Err(error),
             },
+        },
+        Commands::Images { project, action } => match action {
+            ImagesAction::List { output } => commands::images::list_images(&project, output).await,
+            ImagesAction::Upload { file, output } => {
+                commands::images::upload_image(&project, &file, output).await
+            }
+            ImagesAction::Download {
+                id,
+                size,
+                output_file,
+            } => {
+                commands::images::download_image(&project, &id, size.as_deref(), &output_file).await
+            }
+            ImagesAction::Delete { id } => commands::images::delete_image(&project, &id).await,
+        },
+        Commands::Media { action } => match action {
+            MediaAction::Upload {
+                kind,
+                id,
+                upload_type,
+                file,
+                output,
+            } => commands::images::upload_media(&kind, &id, &upload_type, &file, output).await,
         },
         Commands::Debug { action } => match action {
             DebugAction::Events { output } => commands::debug::events(output).await,

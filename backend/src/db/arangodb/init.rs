@@ -8,10 +8,10 @@
 //! (created) as success.
 
 use anyhow::{Result, anyhow};
+use arangors::Connection;
 use arangors::client::reqwest::ReqwestClient;
 use arangors::collection::Collection;
 use arangors::database::Database;
-use arangors::Connection;
 
 /// Vertex collections created at startup.
 const VERTEX_COLLECTIONS: &[&str] = &[
@@ -76,10 +76,7 @@ pub struct CollectionHandles {
 }
 
 /// Obtain the database, creating it if it does not exist.
-pub async fn ensure_database(
-    conn: &Connection,
-    db_name: &str,
-) -> Result<Database<ReqwestClient>> {
+pub async fn ensure_database(conn: &Connection, db_name: &str) -> Result<Database<ReqwestClient>> {
     match conn.db(db_name).await {
         Ok(db) => Ok(db),
         Err(_) => {
@@ -103,8 +100,14 @@ pub async fn ensure_collections(db: &Database<ReqwestClient>) -> Result<()> {
 /// Open a handle for each collection. Collections must already exist
 /// (e.g. after ensure_collections).
 pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<CollectionHandles> {
-    let users = db.collection("users").await.map_err(|e| anyhow!(e.to_string()))?;
-    let groups = db.collection("groups").await.map_err(|e| anyhow!(e.to_string()))?;
+    let users = db
+        .collection("users")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+    let groups = db
+        .collection("groups")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
     let service_accounts = db
         .collection("service_accounts")
         .await
@@ -113,13 +116,22 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         .collection("pipeline_accounts")
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
-    let projects = db.collection("projects").await.map_err(|e| anyhow!(e.to_string()))?;
+    let projects = db
+        .collection("projects")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
     let repo_credentials = db
         .collection("repo_credentials")
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
-    let memberships = db.collection("memberships").await.map_err(|e| anyhow!(e.to_string()))?;
-    let permissions = db.collection("permissions").await.map_err(|e| anyhow!(e.to_string()))?;
+    let memberships = db
+        .collection("memberships")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
+    let permissions = db
+        .collection("permissions")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
     let resource_history = db
         .collection("resource_history")
         .await
@@ -149,7 +161,10 @@ pub async fn open_collections(db: &Database<ReqwestClient>) -> Result<Collection
         .await
         .map_err(|e| anyhow!(e.to_string()))?;
 
-    let tickets = db.collection("tickets").await.map_err(|e| anyhow!(e.to_string()))?;
+    let tickets = db
+        .collection("tickets")
+        .await
+        .map_err(|e| anyhow!(e.to_string()))?;
 
     let project_secrets = db
         .collection("secrets")
@@ -251,28 +266,126 @@ pub async fn ensure_indexes(
     password: &str,
 ) -> Result<()> {
     // Indexes for global (non-scoped) collections: filter on deletion only.
-    for col in &["users", "groups", "projects", "service_accounts", "pipeline_accounts", "crds"] {
+    for col in &[
+        "users",
+        "groups",
+        "projects",
+        "service_accounts",
+        "pipeline_accounts",
+        "crds",
+    ] {
         create_persistent_index(base_url, db_name, user, password, col, &["deletion"]).await?;
     }
 
     // Indexes for project-scoped collections: composite filter on project + deletion.
     // Add new scoped collections here as they are introduced.
-    create_persistent_index(base_url, db_name, user, password, "ticketgroups", &["project", "deletion"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "tickets", &["project", "deletion"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "secrets", &["project", "deletion"]).await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "ticketgroups",
+        &["project", "deletion"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "tickets",
+        &["project", "deletion"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "secrets",
+        &["project", "deletion"],
+    )
+    .await?;
+
+    // Project image attachments stored in persistent_files: filter on (project, category).
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "persistent_files",
+        &["project", "category"],
+    )
+    .await?;
 
     // memberships: most queries filter by group (+ deletion); principal-first lookups also common.
-    create_persistent_index(base_url, db_name, user, password, "memberships", &["group", "deletion"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "memberships", &["principal"]).await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "memberships",
+        &["group", "deletion"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "memberships",
+        &["principal"],
+    )
+    .await?;
 
     // resource_history / resource_events: always queried by (resource_kind, resource_key) pair.
-    create_persistent_index(base_url, db_name, user, password, "resource_history", &["resource_kind", "resource_key"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "resource_events", &["resource_kind", "resource_key"]).await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "resource_history",
+        &["resource_kind", "resource_key"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "resource_events",
+        &["resource_kind", "resource_key"],
+    )
+    .await?;
 
     // Indexes for system_events: filter/sort by kind, priority, and moment.
-    create_persistent_index(base_url, db_name, user, password, "system_events", &["kind"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "system_events", &["priority"]).await?;
-    create_persistent_index(base_url, db_name, user, password, "system_events", &["moment"]).await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "system_events",
+        &["kind"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "system_events",
+        &["priority"],
+    )
+    .await?;
+    create_persistent_index(
+        base_url,
+        db_name,
+        user,
+        password,
+        "system_events",
+        &["moment"],
+    )
+    .await?;
 
     Ok(())
 }

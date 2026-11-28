@@ -17,18 +17,19 @@ pub mod validation;
 
 use std::sync::Arc;
 
-use crate::{api::v1::ws::ws_handler, db::ArangoDb, middleware::auth::Auth, state::AppState};
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
+use crate::{
+    api::v1::ws::ws_handler, db::ArangoDb, middleware::auth::Auth,
+    services::image_processing::MAX_UPLOAD_BYTES, state::AppState,
+};
+use axum::extract::DefaultBodyLimit;
+use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, IF_NONE_MATCH};
 use axum::http::{HeaderValue, Method};
 use axum::{Json, Router, middleware::from_fn_with_state, routing::*};
 use log::info;
 use names::{Generator, Name};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tower_http::{
-    cors::CorsLayer,
-    trace::TraceLayer,
-};
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::SwaggerUi;
@@ -51,6 +52,8 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
             Err(_) => log::warn!("Invalid CORS origin ignored: {origin}"),
         }
     }
+
+    let upload_body_limit = DefaultBodyLimit::max(MAX_UPLOAD_BYTES + 64 * 1024);
 
     let mainrt = Router::new()
         // Unauthenticated routes — outside the /v1 auth nest so no JWT is required.
@@ -90,7 +93,7 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
                 )
                 .route(
                     "/global/{kind}/{id}/upload/{upload_type}",
-                    post(api::v1::upload::upload_media),
+                    post(api::v1::upload::upload_media).layer(upload_body_limit),
                 )
                 .route(
                     "/global/{kind}/{id}/repocheck",
@@ -122,7 +125,20 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
                     "/accesscheck/projects/{project}/{kind}/{id}",
                     get(api::v1::access_check::check_scoped_access),
                 )
-                // Project-scoped routes
+                // Project-scoped binary image attachments (static segment `images` takes
+                // precedence over `{kind}` while keeping identical parameter names).
+                .route(
+                    "/projects/{project}/images",
+                    get(api::v1::upload::list_project_images)
+                        .post(api::v1::upload::upload_project_image)
+                        .layer(upload_body_limit),
+                )
+                .route(
+                    "/projects/{project}/images/{id}",
+                    get(api::v1::upload::serve_project_image)
+                        .delete(api::v1::upload::delete_project_image),
+                )
+                // Project-scoped gitops routes
                 .route(
                     "/projects/{project}/{kind}",
                     get(api::v1::scoped_gitops::list_scoped_objects)
@@ -168,7 +184,7 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
                     Method::DELETE,
                     Method::OPTIONS,
                 ])
-                .allow_headers([CONTENT_TYPE, AUTHORIZATION])
+                .allow_headers([CONTENT_TYPE, AUTHORIZATION, IF_NONE_MATCH])
                 .allow_credentials(true),
         );
     let (router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
@@ -201,7 +217,15 @@ pub async fn create_mock_shared_state() -> Result<AppState, Box<dyn std::error::
     let cache = cache::create_default_cache().await;
     let node_id = generate_node_name();
     let event_logger = Arc::new(events::EventLogger::new(db.clone(), node_id));
-    Ok(AppState::new(config, auth, db, cache, None, None, event_logger))
+    Ok(AppState::new(
+        config,
+        auth,
+        db,
+        cache,
+        None,
+        None,
+        event_logger,
+    ))
 }
 
 #[tokio::main]
@@ -266,14 +290,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cache = cache::create_default_cache().await;
     let objectstore = services::objectstore::ObjectStoreService::try_from_config(&config);
     let event_logger = Arc::new(events::EventLogger::new(db.clone(), node_id.clone()));
-    let app_state = AppState::new(config.clone(), auth, db.clone(), cache, None, objectstore, event_logger.clone());
+    let app_state = AppState::new(
+        config.clone(),
+        auth,
+        db.clone(),
+        cache,
+        None,
+        objectstore,
+        event_logger.clone(),
+    );
     let shared_state = Arc::new(app_state);
 
     // Log server startup event
-    event_logger.server_event(
-        crit_shared::event_models::EventPriority::Lifecycle,
-        Some(serde_json::json!({ "host": config.host, "port": config.port })),
-    ).await;
+    event_logger
+        .server_event(
+            crit_shared::event_models::EventPriority::Lifecycle,
+            Some(serde_json::json!({ "host": config.host, "port": config.port })),
+        )
+        .await;
 
     // Build the application router
     let app = create_app(shared_state);

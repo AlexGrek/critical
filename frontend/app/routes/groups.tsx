@@ -8,7 +8,6 @@ import {
   PermissionBadge,
   Card,
   H1,
-  H2,
   H3,
   Paragraph,
   Table,
@@ -21,6 +20,11 @@ import type { AccessControlStore } from "~/components";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { usePrincipals } from "~/lib/usePrincipals";
 import {
+  principalAvatarUrl,
+  principalInitials,
+  uploadPrincipalMedia,
+} from "~/lib/principals";
+import {
   Plus,
   X,
   Trash2,
@@ -29,6 +33,7 @@ import {
   ChevronRight,
   AlertCircle,
   CheckCircle2,
+  Upload,
 } from "lucide-react";
 import { cn, formatDate, nameToId } from "~/lib/utils";
 
@@ -52,6 +57,8 @@ interface GroupBrief {
   id: string;
   name: string;
   labels: Record<string, string>;
+  avatar_ulid?: string | null;
+  wallpaper_ulid?: string | null;
 }
 
 interface GroupFull extends GroupBrief {
@@ -444,6 +451,12 @@ export default function Groups() {
     revalidator.revalidate();
   }, [editingGroup, loadGroup, revalidator]);
 
+  const handleMediaUploaded = useCallback(async () => {
+    if (!selectedGroupId) return;
+    await loadGroup(selectedGroupId);
+    revalidator.revalidate();
+  }, [selectedGroupId, loadGroup, revalidator]);
+
   const submitAddMember = (principalId: string) => {
     if (!selectedGroupId) return;
     setMemberError("");
@@ -734,112 +747,124 @@ export default function Groups() {
                 </Table.Empty>
               ) : (
                 <Table.Body>
-                  {groups.map((group) => (
-                    <Table.Row
-                      key={group.id}
-                      selected={group.id === selectedGroupId}
-                      data-testid={`group-row-${group.id}`}
-                    >
-                      <Table.Cell className="font-medium">
-                        {group.name}
-                      </Table.Cell>
+                  {groups.map((group) => {
+                    const thumbUrl = principalAvatarUrl("group", group.avatar_ulid, "thumb");
+                    return (
+                      <Table.Row
+                        key={group.id}
+                        selected={group.id === selectedGroupId}
+                        data-testid={`group-row-${group.id}`}
+                      >
+                        <Table.Cell className="font-medium">
+                          <div className="flex items-center gap-2">
+                            {thumbUrl && (
+                              <img
+                                src={thumbUrl}
+                                alt=""
+                                className="w-6 h-6 rounded-(--radius-component) object-cover shrink-0"
+                              />
+                            )}
+                            <span>{group.name}</span>
+                          </div>
+                        </Table.Cell>
 
-                      <Table.Cell>
-                        <span
-                          className="font-mono text-xs text-gray-500 dark:text-gray-400"
-                          data-testid={`group-id-label-${group.id}`}
-                        >
-                          {group.id}
-                        </span>
-                      </Table.Cell>
+                        <Table.Cell>
+                          <span
+                            className="font-mono text-xs text-gray-500 dark:text-gray-400"
+                            data-testid={`group-id-label-${group.id}`}
+                          >
+                            {group.id}
+                          </span>
+                        </Table.Cell>
 
-                      <Table.Cell>
-                        <LabelBadges labels={group.labels} max={3} />
-                      </Table.Cell>
+                        <Table.Cell>
+                          <LabelBadges labels={group.labels} max={3} />
+                        </Table.Cell>
 
-                      <Table.Cell className="text-right pr-4">
-                        <div className="flex items-center justify-end gap-2">
-                          {confirmDeleteGroupId === group.id ? (
-                            <>
-                              <Paragraph
-                                variant="danger"
-                                className="text-xs mr-1"
-                              >
-                                Delete?
-                              </Paragraph>
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={() => submitDeleteGroup(group.id)}
-                                disabled={isSubmitting}
-                                data-testid={`confirm-delete-group-${group.id}`}
-                              >
-                                Yes
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => setConfirmDeleteGroupId(null)}
-                                data-testid={`cancel-delete-group-${group.id}`}
-                              >
-                                No
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() =>
-                                  setConfirmDeleteGroupId(group.id)
-                                }
-                                disabled={!accessMap[group.id]?.can_modify}
-                                title={
-                                  !accessMap[group.id]?.can_modify
-                                    ? "You don't have write access to this group"
-                                    : undefined
-                                }
-                                data-testid={`delete-group-${group.id}`}
-                                className="text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                              <Button
-                                variant={
-                                  group.id === selectedGroupId
-                                    ? "primary"
-                                    : "outline"
-                                }
-                                size="sm"
-                                disabled={
-                                  !accessMap[group.id]?.can_modify &&
-                                  group.id !== selectedGroupId
-                                }
-                                title={
-                                  !accessMap[group.id]?.can_modify &&
-                                  group.id !== selectedGroupId
-                                    ? "You don't have write access to this group"
-                                    : undefined
-                                }
-                                onClick={() =>
-                                  group.id === selectedGroupId
-                                    ? closeEditor()
-                                    : handleEdit(group.id)
-                                }
-                                data-testid={`edit-group-${group.id}`}
-                              >
-                                <Pencil className="w-3.5 h-3.5 mr-1" />
-                                {group.id === selectedGroupId ? "Close" : "Edit"}
-                                {group.id !== selectedGroupId && (
-                                  <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
-                                )}
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
+                        <Table.Cell className="text-right pr-4">
+                          <div className="flex items-center justify-end gap-2">
+                            {confirmDeleteGroupId === group.id ? (
+                              <>
+                                <Paragraph
+                                  variant="danger"
+                                  className="text-xs mr-1"
+                                >
+                                  Delete?
+                                </Paragraph>
+                                <Button
+                                  variant="destructive"
+                                  size="sm"
+                                  onClick={() => submitDeleteGroup(group.id)}
+                                  disabled={isSubmitting}
+                                  data-testid={`confirm-delete-group-${group.id}`}
+                                >
+                                  Yes
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => setConfirmDeleteGroupId(null)}
+                                  data-testid={`cancel-delete-group-${group.id}`}
+                                >
+                                  No
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setConfirmDeleteGroupId(group.id)
+                                  }
+                                  disabled={!accessMap[group.id]?.can_modify}
+                                  title={
+                                    !accessMap[group.id]?.can_modify
+                                      ? "You don't have write access to this group"
+                                      : undefined
+                                  }
+                                  data-testid={`delete-group-${group.id}`}
+                                  className="text-red-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                                <Button
+                                  variant={
+                                    group.id === selectedGroupId
+                                      ? "primary"
+                                      : "outline"
+                                  }
+                                  size="sm"
+                                  disabled={
+                                    !accessMap[group.id]?.can_modify &&
+                                    group.id !== selectedGroupId
+                                  }
+                                  title={
+                                    !accessMap[group.id]?.can_modify &&
+                                    group.id !== selectedGroupId
+                                      ? "You don't have write access to this group"
+                                      : undefined
+                                  }
+                                  onClick={() =>
+                                    group.id === selectedGroupId
+                                      ? closeEditor()
+                                      : handleEdit(group.id)
+                                  }
+                                  data-testid={`edit-group-${group.id}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5 mr-1" />
+                                  {group.id === selectedGroupId ? "Close" : "Edit"}
+                                  {group.id !== selectedGroupId && (
+                                    <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                                  )}
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </Table.Cell>
+                      </Table.Row>
+                    );
+                  })}
                 </Table.Body>
               )}
             </Table.Root>
@@ -869,6 +894,7 @@ export default function Groups() {
               onDismissSaveError={() => setSaveError("")}
               onDismissMemberError={() => setMemberError("")}
               onYamlSave={handleYamlSave}
+              onMediaUploaded={handleMediaUploaded}
             />
           )}
         </div>
@@ -903,6 +929,7 @@ interface GroupEditorProps {
   onDismissSaveError: () => void;
   onDismissMemberError: () => void;
   onYamlSave: (parsed: Record<string, unknown>) => Promise<void>;
+  onMediaUploaded: () => Promise<void>;
 }
 
 function GroupEditor({
@@ -927,8 +954,12 @@ function GroupEditor({
   onDismissSaveError,
   onDismissMemberError,
   onYamlSave,
+  onMediaUploaded,
 }: GroupEditorProps) {
   const currentAcl = editAcl ?? group?.acl;
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
 
   const yamlValue = useMemo<Record<string, unknown>>(
     () => (group ? (group as unknown as Record<string, unknown>) : {}),
@@ -945,6 +976,31 @@ function GroupEditor({
     return [...ids].filter(Boolean);
   }, [members, currentAcl]);
   const principals = usePrincipals(principalIds);
+
+  const avatarUrl = principalAvatarUrl("group", group?.avatar_ulid, "hd");
+
+  const handleAvatarFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file || !group) return;
+      if (!file.type.startsWith("image/")) {
+        setAvatarError("Please select an image file (JPEG, PNG, or WebP).");
+        return;
+      }
+      setAvatarUploading(true);
+      setAvatarError(null);
+      try {
+        await uploadPrincipalMedia("groups", group.id, "avatar", file);
+        await onMediaUploaded();
+      } catch (err) {
+        setAvatarError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setAvatarUploading(false);
+      }
+    },
+    [group, onMediaUploaded]
+  );
 
   return (
     <Card
@@ -964,8 +1020,20 @@ function GroupEditor({
             <YamlEditorDrawer
               value={yamlValue}
               onSave={onYamlSave}
-              readOnlyFields={["state", "hash_code", "deletion"]}
-              allowedTopLevelKeys={["id", "name", "description", "labels", "annotations", "acl", "state", "hash_code", "deletion"]}
+              readOnlyFields={["state", "hash_code", "deletion", "avatar_ulid", "wallpaper_ulid"]}
+              allowedTopLevelKeys={[
+                "id",
+                "name",
+                "description",
+                "labels",
+                "annotations",
+                "acl",
+                "state",
+                "hash_code",
+                "deletion",
+                "avatar_ulid",
+                "wallpaper_ulid",
+              ]}
               triggerLabel="YAML"
               drawerTitle="Edit Group YAML"
               data-testid="yaml-drawer-trigger"
@@ -1039,6 +1107,61 @@ function GroupEditor({
 
             {/* ── Details ── */}
             <Tabs.Content value="details" className="p-4 space-y-3">
+              {group && (
+                <div className="flex items-center gap-3 pb-2 border-b border-gray-100 dark:border-gray-800">
+                  {avatarUrl ? (
+                    <img
+                      src={avatarUrl}
+                      alt={group.name}
+                      className="w-12 h-12 rounded-(--radius-component-lg) object-cover shrink-0 border border-gray-200 dark:border-gray-700"
+                      data-testid="group-avatar-image"
+                    />
+                  ) : (
+                    <div
+                      className="w-12 h-12 rounded-(--radius-component-lg) flex items-center justify-center shrink-0 bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 text-sm font-semibold select-none"
+                      data-testid="group-avatar-initials"
+                    >
+                      {principalInitials(group.name || group.id)}
+                    </div>
+                  )}
+                  <div className="flex-1 min-w-0">
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="sr-only"
+                      onChange={handleAvatarFile}
+                      data-testid="group-avatar-file-input"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={avatarUploading}
+                      onClick={() => avatarInputRef.current?.click()}
+                      data-testid="group-upload-avatar"
+                    >
+                      {avatarUploading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                          Uploading…
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="w-3.5 h-3.5 mr-1.5" />
+                          Upload avatar
+                        </>
+                      )}
+                    </Button>
+                    {avatarError && (
+                      <p className="mt-1 text-xs text-red-600 dark:text-red-400">
+                        {avatarError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="edit-group-name"

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream::BoxStream};
 use object_store::{ObjectMeta, ObjectStore, path::Path};
 
 use crate::config::AppConfig;
@@ -72,11 +72,16 @@ impl ObjectStoreService {
         }
         match Self::new(config) {
             Ok(svc) => {
-                log::info!("[objectstore] initialized backend: {}", config.object_store_backend);
+                log::info!(
+                    "[objectstore] initialized backend: {}",
+                    config.object_store_backend
+                );
                 Some(svc)
             }
             Err(e) => {
-                log::warn!("[objectstore] failed to initialize: {e} — running without object store");
+                log::warn!(
+                    "[objectstore] failed to initialize: {e} — running without object store"
+                );
                 None
             }
         }
@@ -94,10 +99,35 @@ impl ObjectStoreService {
         Ok(result.bytes().await?)
     }
 
+    /// Open a streaming reader for `path` without buffering the whole object in memory.
+    /// Returns `(byte_length, chunk_stream)` — ideal for low-memory edge nodes serving images.
+    pub async fn get_stream(
+        &self,
+        path: &str,
+    ) -> Result<(u64, BoxStream<'static, Result<Bytes, StorageError>>), StorageError> {
+        let location = Path::parse(path)?;
+        let result = self.store.get(&location).await?;
+        let size = result.meta.size as u64;
+        let stream = result
+            .into_stream()
+            .map(|res| res.map_err(StorageError::from))
+            .boxed();
+        Ok((size, stream))
+    }
+
     pub async fn delete(&self, path: &str) -> Result<(), StorageError> {
         let location = Path::parse(path)?;
         self.store.delete(&location).await?;
         Ok(())
+    }
+
+    /// Delete an object, treating `NotFound` as success (idempotent cleanup).
+    pub async fn delete_ignore_missing(&self, path: &str) -> Result<(), StorageError> {
+        match self.delete(path).await {
+            Ok(()) => Ok(()),
+            Err(StorageError::Store(object_store::Error::NotFound { .. })) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     pub async fn list(&self, prefix: &str) -> Result<Vec<ObjectMeta>, StorageError> {
@@ -135,6 +165,24 @@ mod tests {
 
         svc.delete("test/hello.txt").await.unwrap();
         assert!(svc.get("test/hello.txt").await.is_err());
+        // Deleting a missing key with delete_ignore_missing succeeds
+        svc.delete_ignore_missing("test/hello.txt").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_get_stream_reads_exact_bytes() {
+        let svc = memory_service();
+        let data = Bytes::from_static(b"streamed payload bytes");
+        svc.put("stream/item.bin", data.clone()).await.unwrap();
+
+        let (size, mut stream) = svc.get_stream("stream/item.bin").await.unwrap();
+        assert_eq!(size, data.len() as u64);
+
+        let mut collected = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            collected.extend_from_slice(&chunk.unwrap());
+        }
+        assert_eq!(collected, data.as_ref());
     }
 
     #[tokio::test]

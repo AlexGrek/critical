@@ -12,6 +12,13 @@ use tempfile::TempDir;
 
 const BACKEND_URL: &str = "http://localhost:3742";
 
+/// Minimal valid 4x4 RGB PNG (73 bytes) for upload integration tests.
+const TEST_PNG_4X4: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0,
+    0, 0, 38, 147, 9, 41, 0, 0, 0, 16, 73, 68, 65, 84, 120, 156, 99, 248, 239, 160, 0, 71, 12, 196,
+    113, 0, 72, 162, 21, 241, 254, 42, 5, 198, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
 // ─── raw HTTP primitives ──────────────────────────────────────────────────────
 
 fn api_get(token: &str, url: &str) -> reqwest::blocking::Response {
@@ -64,10 +71,17 @@ fn login_user(username: &str, password: &str) -> String {
         .send()
         .expect("failed to send login request");
 
-    assert!(resp.status().is_success(), "login failed: {}", resp.status());
+    assert!(
+        resp.status().is_success(),
+        "login failed: {}",
+        resp.status()
+    );
 
     let body: serde_json::Value = resp.json().expect("failed to parse login response");
-    body["token"].as_str().expect("token not in response").to_string()
+    body["token"]
+        .as_str()
+        .expect("token not in response")
+        .to_string()
 }
 
 // ─── resource helpers ─────────────────────────────────────────────────────────
@@ -560,14 +574,20 @@ fn create_project(token: &str, project_id: &str, name: &str) {
 
 /// Delete a project via the API (best-effort cleanup).
 fn delete_project(token: &str, project_id: &str) {
-    api_delete(token, &format!("{}/api/v1/global/projects/{}", BACKEND_URL, project_id));
+    api_delete(
+        token,
+        &format!("{}/api/v1/global/projects/{}", BACKEND_URL, project_id),
+    );
 }
 
 /// Create a ticket group via the API.
 fn create_ticket_group(token: &str, project_id: &str, tg_id: &str, name: &str) {
     let resp = api_post(
         token,
-        &format!("{}/api/v1/projects/{}/ticketgroups", BACKEND_URL, project_id),
+        &format!(
+            "{}/api/v1/projects/{}/ticketgroups",
+            BACKEND_URL, project_id
+        ),
         serde_json::json!({ "id": tg_id, "name": name, "ticket_types": [] }),
     );
     assert!(
@@ -579,12 +599,21 @@ fn create_ticket_group(token: &str, project_id: &str, tg_id: &str, name: &str) {
 
 /// Delete a ticket group via the API (best-effort cleanup).
 fn delete_ticket_group(token: &str, project_id: &str, tg_id: &str) {
-    api_delete(token, &format!("{}/api/v1/projects/{}/ticketgroups/{}", BACKEND_URL, project_id, tg_id));
+    api_delete(
+        token,
+        &format!(
+            "{}/api/v1/projects/{}/ticketgroups/{}",
+            BACKEND_URL, project_id, tg_id
+        ),
+    );
 }
 
 /// Delete a group via the API (best-effort cleanup).
 fn delete_group(token: &str, group_id: &str) {
-    api_delete(token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id));
+    api_delete(
+        token,
+        &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id),
+    );
 }
 
 #[test]
@@ -613,8 +642,15 @@ fn test_apply_creates_group_from_file() {
         )));
 
     // Verify group exists with the correct name
-    let resp = api_get(&token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id));
-    assert_eq!(resp.status().as_u16(), 200, "group should exist after apply");
+    let resp = api_get(
+        &token,
+        &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id),
+    );
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "group should exist after apply"
+    );
     let body: serde_json::Value = resp.json().unwrap();
     assert_eq!(body["name"].as_str().unwrap(), "Apply Test");
 
@@ -647,9 +683,12 @@ fn test_apply_updates_group_from_file() {
         .success();
 
     // Fetch current ACL so the update preserves permissions
-    let existing: serde_json::Value = api_get(&token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id))
-        .json()
-        .unwrap();
+    let existing: serde_json::Value = api_get(
+        &token,
+        &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id),
+    )
+    .json()
+    .unwrap();
     let acl = &existing["acl"];
 
     // Second apply — update the name
@@ -669,9 +708,12 @@ fn test_apply_updates_group_from_file() {
         )));
 
     // Verify name changed
-    let updated: serde_json::Value = api_get(&token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id))
-        .json()
-        .unwrap();
+    let updated: serde_json::Value = api_get(
+        &token,
+        &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id),
+    )
+    .json()
+    .unwrap();
     assert_eq!(updated["name"].as_str().unwrap(), "Updated");
 
     delete_group(&token, &group_id);
@@ -702,7 +744,10 @@ fn test_apply_creates_group_from_stdin() {
             group_id
         )));
 
-    let resp = api_get(&token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id));
+    let resp = api_get(
+        &token,
+        &format!("{}/api/v1/global/groups/{}", BACKEND_URL, group_id),
+    );
     assert_eq!(resp.status().as_u16(), 200);
 
     delete_group(&token, &group_id);
@@ -737,7 +782,10 @@ fn test_apply_multi_document_file() {
 
     // Verify both groups exist
     for gid in [&id_a, &id_b] {
-        let resp = api_get(&token, &format!("{}/api/v1/global/groups/{}", BACKEND_URL, gid));
+        let resp = api_get(
+            &token,
+            &format!("{}/api/v1/global/groups/{}", BACKEND_URL, gid),
+        );
         assert_eq!(resp.status().as_u16(), 200, "group {} should exist", gid);
     }
 
@@ -767,7 +815,7 @@ fn test_apply_missing_kind_fails() {
 
     cr1t_cmd(&home)
         .args(["apply"])
-        .write_stdin("id: g_no_kind\nname: missing kind\n")
+        .write_stdin("id: g_no_kind\nname: missing kind\\n")
         .assert()
         .failure()
         .stderr(predicate::str::contains("kind"));
@@ -831,10 +879,10 @@ fn test_edit_group_basic() {
     create_group(&token, &group_id, group_name);
     write_context(&home, &token);
 
-    // Create a shell script that modifies the file in place
+    // Create a shell script that modifies the file in place (portable across GNU & BSD sed)
     let editor_sh = home.path().join("editor.sh");
     let editor_content = format!(
-        "#!/bin/bash\nsed -i 's/name: {}/name: {}/' \"$1\"\n",
+        "#!/bin/bash\nsed -i.bak 's/name: {}/name: {}/' \"$1\"\n",
         group_name, new_name
     );
     std::fs::write(&editor_sh, editor_content).unwrap();
@@ -853,7 +901,10 @@ fn test_edit_group_basic() {
         .args(["edit", "group", &group_id])
         .assert()
         .success()
-        .stdout(predicate::str::contains(format!("group/{} edited", group_id)));
+        .stdout(predicate::str::contains(format!(
+            "group/{} edited",
+            group_id
+        )));
 
     // Verify the change was applied
     cr1t_cmd(&home)
@@ -1006,7 +1057,14 @@ fn test_ticketgroups_list_yaml_output() {
     write_context(&home, &admin_token);
 
     cr1t_cmd(&home)
-        .args(["ticket-groups", "list", "--project", &project_id, "-o", "yaml"])
+        .args([
+            "ticket-groups",
+            "list",
+            "--project",
+            &project_id,
+            "-o",
+            "yaml",
+        ])
         .assert()
         .success()
         .stdout(predicate::str::contains("name: Tasks"));
@@ -1028,7 +1086,13 @@ fn test_ticketgroups_describe() {
     write_context(&home, &admin_token);
 
     cr1t_cmd(&home)
-        .args(["ticket-groups", "describe", "--project", &project_id, &format!("tg_{}", tg_id)])
+        .args([
+            "ticket-groups",
+            "describe",
+            "--project",
+            &project_id,
+            &format!("tg_{}", tg_id),
+        ])
         .assert()
         .success()
         .stdout(predicate::str::contains("kind: ticketgroup"))
@@ -1049,7 +1113,13 @@ fn test_ticketgroups_describe_not_found() {
     write_context(&home, &admin_token);
 
     cr1t_cmd(&home)
-        .args(["ticket-groups", "describe", "--project", &project_id, "tg_NOPE"])
+        .args([
+            "ticket-groups",
+            "describe",
+            "--project",
+            &project_id,
+            "tg_NOPE",
+        ])
         .assert()
         .failure()
         .stderr(predicate::str::contains("404").or(predicate::str::contains("not found")));
@@ -1078,7 +1148,10 @@ fn test_apply_creates_ticketgroup() {
         .write_stdin(yaml)
         .assert()
         .success()
-        .stdout(predicate::str::contains(format!("ticketgroup/{} applied", tg_id)));
+        .stdout(predicate::str::contains(format!(
+            "ticketgroup/{} applied",
+            tg_id
+        )));
 
     delete_ticket_group(&admin_token, &project_id, &format!("tg_{}", tg_id));
     delete_project(&admin_token, &project_id);
@@ -1105,7 +1178,15 @@ fn test_project_secret_cli_lifecycle() {
         .stdout(predicate::str::contains("dummy-cli-secret").not());
 
     cr1t_cmd(&home)
-        .args(["secrets", "-p", &project, "get", "deploy-token", "-o", "json"])
+        .args([
+            "secrets",
+            "-p",
+            &project,
+            "get",
+            "deploy-token",
+            "-o",
+            "json",
+        ])
         .assert()
         .success()
         .stdout(predicate::str::contains("DEPLOY_TOKEN"))
@@ -1137,20 +1218,225 @@ fn test_ticket_cli_lifecycle() {
     let yaml = format!(
         "kind: ticketgroup\nproject: {project}\nid: BUG\nname: Bugs\nticket_types:\n  - name: Bug\n    statuses:\n      - name: Open\n        category: todo\n      - name: Done\n        category: done\n---\nkind: ticket\nproject: {project}\nid: BUG-10\nticket_group: tg_BUG\nticket_type: Bug\ntitle: CLI round trip\n"
     );
-    cr1t_cmd(&home).arg("apply").write_stdin(yaml).assert().success()
+    cr1t_cmd(&home)
+        .arg("apply")
+        .write_stdin(yaml)
+        .assert()
+        .success()
         .stdout(predicate::str::contains("ticket/BUG-10 applied"));
-    cr1t_cmd(&home).args(["tickets", "-p", &project, "list"]).assert().success()
+    cr1t_cmd(&home)
+        .args(["tickets", "-p", &project, "list"])
+        .assert()
+        .success()
         .stdout(predicate::str::contains("CLI round trip"));
-    cr1t_cmd(&home).args(["tickets", "-p", &project, "transition", "BUG-10", "Done"])
-        .assert().success();
+    cr1t_cmd(&home)
+        .args(["tickets", "-p", &project, "transition", "BUG-10", "Done"])
+        .assert()
+        .success();
 
-    let output = cr1t_cmd(&home).args(["tickets", "-p", &project, "describe", "BUG-10"])
-        .assert().success()
-        .stdout(predicate::str::contains("status: Done").and(predicate::str::contains("kind: ticket")))
-        .get_output().stdout.clone();
-    cr1t_cmd(&home).arg("apply").write_stdin(output).assert().success();
-    cr1t_cmd(&home).args(["tickets", "-p", &project, "delete", "BUG-10"]).assert().success();
-    cr1t_cmd(&home).args(["tickets", "-p", &project, "get", "BUG-10"]).assert().failure();
+    let output = cr1t_cmd(&home)
+        .args(["tickets", "-p", &project, "describe", "BUG-10"])
+        .assert()
+        .success()
+        .stdout(
+            predicate::str::contains("status: Done").and(predicate::str::contains("kind: ticket")),
+        )
+        .get_output()
+        .stdout
+        .clone();
+    cr1t_cmd(&home)
+        .arg("apply")
+        .write_stdin(output)
+        .assert()
+        .success();
+    cr1t_cmd(&home)
+        .args(["tickets", "-p", &project, "delete", "BUG-10"])
+        .assert()
+        .success();
+    cr1t_cmd(&home)
+        .args(["tickets", "-p", &project, "get", "BUG-10"])
+        .assert()
+        .failure();
     delete_ticket_group(&token, &project, "tg_BUG");
     delete_project(&token, &project);
+}
+
+// --- Images & Principal Media commands ---
+
+#[test]
+fn test_images_upload_missing_file_fails() {
+    let home = TempDir::new().unwrap();
+    write_dummy_context(&home);
+
+    cr1t_cmd(&home)
+        .args([
+            "images",
+            "-p",
+            "proj1",
+            "upload",
+            "/tmp/cr1t_nonexistent_image_99999.png",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("does not exist"));
+}
+
+#[test]
+fn test_media_upload_validation_fails_offline() {
+    let home = TempDir::new().unwrap();
+    write_dummy_context(&home);
+
+    let png_path = home.path().join("sample.png");
+    std::fs::write(&png_path, TEST_PNG_4X4).unwrap();
+
+    // Invalid principal kind
+    cr1t_cmd(&home)
+        .args([
+            "media",
+            "upload",
+            "projects",
+            "p1",
+            "avatar",
+            png_path.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unsupported principal kind"));
+
+    // Invalid upload type
+    cr1t_cmd(&home)
+        .args([
+            "media",
+            "upload",
+            "users",
+            "u_alice",
+            "banner",
+            png_path.to_str().unwrap(),
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("invalid upload type"));
+}
+
+#[test]
+#[ignore]
+fn test_project_images_cli_lifecycle() {
+    let home = TempDir::new().unwrap();
+    let token = login_user("root", "changeme");
+    let project = format!("img_cli_{}", &unique_user()[8..]);
+    create_project(&token, &project, "Images CLI Project");
+    write_context(&home, &token);
+
+    let png_path = home.path().join("diagram.png");
+    std::fs::write(&png_path, TEST_PNG_4X4).unwrap();
+
+    // 1. Upload PNG -> returns JSON with ulid + format=webp
+    let upload_out = cr1t_cmd(&home)
+        .args([
+            "images",
+            "-p",
+            &project,
+            "upload",
+            png_path.to_str().unwrap(),
+            "-o",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let meta: serde_json::Value = serde_json::from_slice(&upload_out).unwrap();
+    let ulid = meta["ulid"].as_str().expect("ulid in upload response");
+    assert_eq!(meta["format"].as_str(), Some("webp"));
+
+    // 2. List images in table format
+    cr1t_cmd(&home)
+        .args(["images", "-p", &project, "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(ulid))
+        .stdout(predicate::str::contains("diagram.png"));
+
+    // 3. Download preview derivative and verify RIFF....WEBP magic bytes
+    let out_webp = home.path().join("downloaded_preview.webp");
+    cr1t_cmd(&home)
+        .args([
+            "images",
+            "-p",
+            &project,
+            "download",
+            ulid,
+            "-s",
+            "preview",
+            "-O",
+            out_webp.to_str().unwrap(),
+        ])
+        .assert()
+        .success();
+
+    let downloaded = std::fs::read(&out_webp).unwrap();
+    assert!(downloaded.len() > 12, "downloaded WebP should be non-empty");
+    assert_eq!(&downloaded[0..4], b"RIFF");
+    assert_eq!(&downloaded[8..12], b"WEBP");
+
+    // 4. Delete image and confirm list is empty
+    cr1t_cmd(&home)
+        .args(["images", "-p", &project, "delete", ulid])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!("image/{ulid} deleted")));
+
+    cr1t_cmd(&home)
+        .args(["images", "-p", &project, "list"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("No images found"));
+
+    delete_project(&token, &project);
+}
+
+#[test]
+#[ignore]
+fn test_media_upload_cli() {
+    let home = TempDir::new().unwrap();
+    let user = unique_user();
+    let pass = "mediapass123";
+    register_user(&user, pass);
+    let token = login_user(&user, pass);
+    write_context(&home, &token);
+
+    let png_path = home.path().join("avatar.png");
+    std::fs::write(&png_path, TEST_PNG_4X4).unwrap();
+
+    let user_id = format!("u_{user}");
+    let out = cr1t_cmd(&home)
+        .args([
+            "media",
+            "upload",
+            "user",
+            &user_id,
+            "avatar",
+            png_path.to_str().unwrap(),
+            "-o",
+            "json",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let body: serde_json::Value = serde_json::from_slice(&out).unwrap();
+    let ulid = body["ulid"]
+        .as_str()
+        .expect("ulid in media upload response");
+
+    // Verify user document now references avatar_ulid
+    cr1t_cmd(&home)
+        .args(["users", "describe", &user_id])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(ulid));
 }

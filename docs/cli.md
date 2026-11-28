@@ -161,6 +161,29 @@ credential:
   from: RELEASE_TOKEN
 ```
 
+### Project images (`cr1t images`)
+
+Upload, list, download, and delete project-scoped WebP image attachments (for example, screenshots referenced in ticket descriptions). Uploaded JPEG, PNG, and WebP files are converted inline on the server into metadata-stripped lossy WebP derivatives (`large`, `preview`, `small`, `thumb`).
+
+```bash
+cr1t images -p myproject list                         # Table format (default)
+cr1t images -p myproject list -o json                 # JSON format
+cr1t images -p myproject upload screenshot.png        # Prints ULID + Markdown snippet
+cr1t images -p myproject upload screenshot.png -o json
+cr1t images -p myproject download 01jxyz... -s preview -O preview.webp
+cr1t images -p myproject delete 01jxyz...
+```
+
+### Principal media (`cr1t media`)
+
+Upload an `avatar` or `wallpaper` for a principal (`users`, `groups`, `service_accounts`, or `pipeline_accounts` — singular or plural accepted).
+
+```bash
+cr1t media upload users u_alice avatar ./alice.jpg
+cr1t media upload groups g_engineering avatar ./eng-logo.png
+cr1t media upload users u_alice wallpaper ./banner.webp -o json
+```
+
 ### `cr1t debug events`
 
 Show recent events from the event log (requires godmode permissions).

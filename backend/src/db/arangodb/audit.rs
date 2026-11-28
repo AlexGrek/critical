@@ -18,7 +18,8 @@ impl ArangoDb {
         field: &str,
         ulid: Option<&str>,
     ) -> Result<()> {
-        self.patch_entity_image_ulid("users", user_id, field, ulid).await
+        self.patch_entity_image_ulid("users", user_id, field, ulid)
+            .await
     }
 
     /// Generic version of `patch_user_image_ulid` — works for any principal collection
@@ -46,6 +47,65 @@ impl ArangoDb {
         ]);
         self.aql::<Value>(query, vars).await?;
         Ok(())
+    }
+
+    /// List project-scoped image records in `persistent_files` (`category == "project_images"`),
+    /// sorted by `_key` ASC with optional ULID cursor pagination.
+    pub async fn list_project_images(
+        &self,
+        project_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<PaginatedResult> {
+        let mut vars = HashMap::from([
+            ("project_id", Value::String(project_id.to_string())),
+            ("category", Value::String("project_images".to_string())),
+        ]);
+
+        let cursor_filter = if let Some(c) = cursor {
+            vars.insert("cursor", Value::String(c.to_string()));
+            "FILTER doc._key > @cursor"
+        } else {
+            ""
+        };
+
+        let limit_clause = limit
+            .map(|l| format!("LIMIT {}", u64::from(l) + 1))
+            .unwrap_or_default();
+
+        let query = format!(
+            r#"
+            FOR doc IN persistent_files
+                FILTER doc.project == @project_id AND doc.category == @category
+                {cursor_filter}
+                SORT doc._key ASC
+                {limit_clause}
+                RETURN doc
+            "#
+        );
+
+        let mut docs: Vec<Value> = self.aql(&query, vars).await?;
+        let has_more = match limit {
+            Some(l) => docs.len() > l as usize,
+            None => false,
+        };
+        if has_more {
+            docs.pop();
+        }
+        let next_cursor = if has_more {
+            docs.last()
+                .and_then(|d| d.get("_key"))
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        } else {
+            None
+        };
+
+        Ok(PaginatedResult {
+            docs,
+            next_cursor,
+            has_more,
+        })
     }
 
     /// Soft-delete a document: capture connected membership edges into deletion info,
@@ -108,7 +168,11 @@ impl ArangoDb {
         let result: Vec<Value> = self.aql(update_query, vars).await?;
 
         if result.is_empty() {
-            return Err(anyhow!("document not found or already deleted: {}/{}", collection, key));
+            return Err(anyhow!(
+                "document not found or already deleted: {}/{}",
+                collection,
+                key
+            ));
         }
 
         Ok(())
@@ -186,7 +250,9 @@ impl ArangoDb {
         details: Option<Value>,
     ) -> Result<()> {
         // Build a unique event ID using nanosecond timestamp + event info
-        let ts_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_else(|| chrono::Utc::now().timestamp_micros());
+        let ts_ns = chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_micros());
         let event_id = format!("ev_{}_{}", event_type, ts_ns);
 
         let event = ResourceEvent {
@@ -278,9 +344,8 @@ impl ArangoDb {
             return Err(anyhow!("access to system collections is not allowed"));
         }
         let query = "FOR doc IN @@col RETURN doc";
-        let vars = std::collections::HashMap::from([
-            ("@col", Value::String(collection.to_string())),
-        ]);
+        let vars =
+            std::collections::HashMap::from([("@col", Value::String(collection.to_string()))]);
         self.aql(query, vars).await
     }
 }

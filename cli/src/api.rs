@@ -1,4 +1,7 @@
-use anyhow::{Result, bail};
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use reqwest::multipart::{Form, Part};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -81,14 +84,29 @@ pub async fn list_kind(base_url: &str, token: &str, kind: &str) -> Result<Value>
 }
 
 pub async fn get_kind(base_url: &str, token: &str, kind: &str, id: &str) -> Result<Value> {
-    let url = format!("{}/api/v1/global/{}/{}", base_url.trim_end_matches('/'), kind, id);
+    let url = format!(
+        "{}/api/v1/global/{}/{}",
+        base_url.trim_end_matches('/'),
+        kind,
+        id
+    );
     fetch_authenticated(&url, token).await
 }
 
 /// Fetch an existing resource, returning `None` if it does not exist (404).
 /// Other HTTP errors are returned as `Err`.
-pub async fn try_get_kind(base_url: &str, token: &str, kind: &str, id: &str) -> Result<Option<Value>> {
-    let url = format!("{}/api/v1/global/{}/{}", base_url.trim_end_matches('/'), kind, id);
+pub async fn try_get_kind(
+    base_url: &str,
+    token: &str,
+    kind: &str,
+    id: &str,
+) -> Result<Option<Value>> {
+    let url = format!(
+        "{}/api/v1/global/{}/{}",
+        base_url.trim_end_matches('/'),
+        kind,
+        id
+    );
     let client = reqwest::Client::new();
     let resp = client
         .get(&url)
@@ -109,26 +127,71 @@ pub async fn try_get_kind(base_url: &str, token: &str, kind: &str, id: &str) -> 
     }
 }
 
-pub async fn apply_object(base_url: &str, token: &str, kind: &str, id: &str, body: Value) -> Result<Value> {
-    let url = format!("{}/api/v1/global/{}/{}", base_url.trim_end_matches('/'), kind, id);
+pub async fn apply_object(
+    base_url: &str,
+    token: &str,
+    kind: &str,
+    id: &str,
+    body: Value,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/global/{}/{}",
+        base_url.trim_end_matches('/'),
+        kind,
+        id
+    );
     post_authenticated(&url, token, body).await
 }
 
 // ─── scoped (project-namespaced) API ─────────────────────────────────────────
 
-pub async fn list_scoped_kind(base_url: &str, token: &str, project: &str, kind: &str) -> Result<Value> {
-    let url = format!("{}/api/v1/projects/{}/{}", base_url.trim_end_matches('/'), project, kind);
+pub async fn list_scoped_kind(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/projects/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        kind
+    );
     fetch_authenticated(&url, token).await
 }
 
-pub async fn get_scoped_kind(base_url: &str, token: &str, project: &str, kind: &str, id: &str) -> Result<Value> {
-    let url = format!("{}/api/v1/projects/{}/{}/{}", base_url.trim_end_matches('/'), project, kind, id);
+pub async fn get_scoped_kind(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+    id: &str,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/projects/{}/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        kind,
+        id
+    );
     fetch_authenticated(&url, token).await
 }
 
 /// Fetch a scoped resource, returning `None` if it does not exist (404).
-pub async fn try_get_scoped_kind(base_url: &str, token: &str, project: &str, kind: &str, id: &str) -> Result<Option<Value>> {
-    let url = format!("{}/api/v1/projects/{}/{}/{}", base_url.trim_end_matches('/'), project, kind, id);
+pub async fn try_get_scoped_kind(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+    id: &str,
+) -> Result<Option<Value>> {
+    let url = format!(
+        "{}/api/v1/projects/{}/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        kind,
+        id
+    );
     let client = reqwest::Client::new();
     let resp = client
         .get(&url)
@@ -149,16 +212,42 @@ pub async fn try_get_scoped_kind(base_url: &str, token: &str, project: &str, kin
     }
 }
 
-pub async fn apply_scoped_object(base_url: &str, token: &str, project: &str, kind: &str, id: &str, body: Value) -> Result<Value> {
-    let url = format!("{}/api/v1/projects/{}/{}/{}", base_url.trim_end_matches('/'), project, kind, id);
+pub async fn apply_scoped_object(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+    id: &str,
+    body: Value,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/projects/{}/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        kind,
+        id
+    );
     post_authenticated(&url, token, body).await
 }
 
 pub async fn update_scoped_object(
-    base_url: &str, token: &str, project: &str, kind: &str, id: &str, body: Value,
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+    id: &str,
+    body: Value,
 ) -> Result<Value> {
-    let url = format!("{}/api/v1/projects/{project}/{kind}/{id}", base_url.trim_end_matches('/'));
-    let response = reqwest::Client::new().put(url).bearer_auth(token).json(&body).send().await?;
+    let url = format!(
+        "{}/api/v1/projects/{project}/{kind}/{id}",
+        base_url.trim_end_matches('/')
+    );
+    let response = reqwest::Client::new()
+        .put(url)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await?;
     let status = response.status();
     if status.is_success() {
         return Ok(response.json().await?);
@@ -169,9 +258,25 @@ pub async fn update_scoped_object(
     }
 }
 
-pub async fn delete_scoped_object(base_url: &str, token: &str, project: &str, kind: &str, id: &str) -> Result<()> {
-    let url = format!("{}/api/v1/projects/{}/{}/{}", base_url.trim_end_matches('/'), project, kind, id);
-    let response = reqwest::Client::new().delete(url).bearer_auth(token).send().await?;
+pub async fn delete_scoped_object(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    kind: &str,
+    id: &str,
+) -> Result<()> {
+    let url = format!(
+        "{}/api/v1/projects/{}/{}/{}",
+        base_url.trim_end_matches('/'),
+        project,
+        kind,
+        id
+    );
+    let response = reqwest::Client::new()
+        .delete(url)
+        .bearer_auth(token)
+        .send()
+        .await?;
     let status = response.status();
     if status.is_success() {
         return Ok(());
@@ -179,6 +284,114 @@ pub async fn delete_scoped_object(base_url: &str, token: &str, project: &str, ki
     match response.json::<ApiErrorBody>().await {
         Ok(body) => bail!("{} ({})", body.error.message, status),
         Err(_) => bail!("request failed with status {}", status),
+    }
+}
+
+// ─── graphical media & project images API ───────────────────────────────────
+
+pub async fn upload_principal_media(
+    base_url: &str,
+    token: &str,
+    kind: &str,
+    id: &str,
+    upload_type: &str,
+    file_path: &Path,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/global/{kind}/{id}/upload/{upload_type}",
+        base_url.trim_end_matches('/')
+    );
+    post_multipart_file(&url, token, file_path).await
+}
+
+pub async fn upload_project_image(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    file_path: &Path,
+) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/projects/{project}/images",
+        base_url.trim_end_matches('/')
+    );
+    post_multipart_file(&url, token, file_path).await
+}
+
+pub async fn list_project_images(base_url: &str, token: &str, project: &str) -> Result<Value> {
+    let url = format!(
+        "{}/api/v1/projects/{project}/images",
+        base_url.trim_end_matches('/')
+    );
+    fetch_authenticated(&url, token).await
+}
+
+pub async fn download_project_image(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    id: &str,
+    size: Option<&str>,
+) -> Result<Vec<u8>> {
+    let mut url = format!(
+        "{}/api/v1/projects/{project}/images/{id}",
+        base_url.trim_end_matches('/')
+    );
+    if let Some(s) = size.filter(|s| !s.is_empty()) {
+        url.push_str(&format!("?size={s}"));
+    }
+
+    let resp = reqwest::Client::new()
+        .get(&url)
+        .bearer_auth(token)
+        .send()
+        .await?;
+    let status = resp.status();
+    if status.is_success() {
+        Ok(resp.bytes().await?.to_vec())
+    } else {
+        match resp.json::<ApiErrorBody>().await {
+            Ok(body) => bail!("{} ({})", body.error.message, status),
+            Err(_) => bail!("request failed with status {}", status),
+        }
+    }
+}
+
+pub async fn delete_project_image(
+    base_url: &str,
+    token: &str,
+    project: &str,
+    id: &str,
+) -> Result<()> {
+    delete_scoped_object(base_url, token, project, "images", id).await
+}
+
+async fn post_multipart_file(url: &str, token: &str, file_path: &Path) -> Result<Value> {
+    let bytes = std::fs::read(file_path)
+        .with_context(|| format!("failed to read file {}", file_path.display()))?;
+    let filename = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("upload.bin")
+        .to_string();
+
+    let part = Part::bytes(bytes).file_name(filename);
+    let form = Form::new().part("file", part);
+
+    let resp = reqwest::Client::new()
+        .post(url)
+        .bearer_auth(token)
+        .multipart(form)
+        .send()
+        .await?;
+
+    let status = resp.status();
+    if status.is_success() {
+        Ok(resp.json::<Value>().await?)
+    } else {
+        match resp.json::<ApiErrorBody>().await {
+            Ok(err_body) => bail!("{} ({})", err_body.error.message, status),
+            Err(_) => bail!("request failed with status {}", status),
+        }
     }
 }
 
@@ -218,6 +431,8 @@ mod tests {
         assert_eq!(to_api_kind("user"), "users");
         assert_eq!(to_api_kind("project"), "projects");
         assert_eq!(to_api_kind("membership"), "memberships");
+        assert_eq!(to_api_kind("service_account"), "service_accounts");
+        assert_eq!(to_api_kind("pipeline_account"), "pipeline_accounts");
         // already plural — unchanged
         assert_eq!(to_api_kind("groups"), "groups");
         assert_eq!(to_api_kind("users"), "users");

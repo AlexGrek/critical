@@ -3,7 +3,7 @@ import { Link, useLoaderData, useNavigate, useRevalidator } from "react-router";
 import { useEffect, useState } from "react";
 import {
   Button, Card, CardContent, CardHeader, CardTitle, H1, H2, Input, Paragraph,
-  PrincipalChip, ResourcePicker, Select, Textarea, YamlEditorDrawer,
+  PrincipalChip, ResourcePicker, Select, TicketDescriptionEditor, TicketDescriptionView, YamlEditorDrawer,
 } from "~/components";
 import { usePrincipals } from "~/lib/usePrincipals";
 
@@ -190,7 +190,8 @@ function CustomField({ definition, value, onChange }: {
   }
 }
 
-function TicketForm({ workflow, initial, onSave, creating = false }: {
+function TicketForm({ project, workflow, initial, onSave, creating = false }: {
+  project: string;
   workflow: Workflow;
   initial: Draft;
   onSave: (draft: Draft) => Promise<void>;
@@ -232,10 +233,12 @@ function TicketForm({ workflow, initial, onSave, creating = false }: {
         Title
         <Input data-testid="ticket-title" required value={draft.title} onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
       </label>
-      <label className="grid gap-1 text-sm">
-        Description
-        <Textarea rows={4} value={draft.description ?? ""} onChange={(event) => setDraft({ ...draft, description: event.target.value || null })} />
-      </label>
+      <TicketDescriptionEditor
+        project={project}
+        rows={5}
+        value={draft.description ?? ""}
+        onChange={(next) => setDraft((current) => ({ ...current, description: next || null }))}
+      />
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="grid gap-1 text-sm">
           Status
@@ -341,7 +344,7 @@ function CreateTicket({ project, groups, defaultGroup }: {
         {group && !group.canCreate && <Paragraph variant="muted">You need create access in this group.</Paragraph>}
         {group?.canCreate && !workflow && <Paragraph variant="muted">Add a ticket type in group settings first.</Paragraph>}
         {group?.canCreate && workflow && (
-          <TicketForm key={`${groupId}:${typeName}`} workflow={workflow} initial={blankDraft(workflow)} creating onSave={async (draft) => {
+          <TicketForm key={`${groupId}:${typeName}`} project={project} workflow={workflow} initial={blankDraft(workflow)} creating onSave={async (draft) => {
             const ticket = await writeTicket(`${projectApi(project)}/tickets`, "POST", {
               ...draft, ticket_group: groupId, ticket_type: typeName,
             });
@@ -391,10 +394,10 @@ function TicketDetail({ ticket, canModify }: { ticket: Ticket; canModify: boolea
       </CardHeader>
       <CardContent className="grid gap-4">
         {canModify ? (
-          <TicketForm key={ticket.hash_code} workflow={ticket.workflow} initial={ticket} onSave={(draft) => save({ ...draft })} />
+          <TicketForm key={ticket.hash_code} project={ticket.project} workflow={ticket.workflow} initial={ticket} onSave={(draft) => save({ ...draft })} />
         ) : (
           <>
-            {ticket.description && <Paragraph className="whitespace-pre-wrap">{ticket.description}</Paragraph>}
+            {ticket.description && <TicketDescriptionView value={ticket.description} />}
             <dl className="grid gap-3 sm:grid-cols-2">
               <div><dt className="font-medium">Status</dt><dd>{ticket.status}</dd></div>
               <div><dt className="font-medium">Priority</dt><dd className="capitalize">{ticket.priority}</dd></div>

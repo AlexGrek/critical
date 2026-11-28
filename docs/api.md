@@ -11,6 +11,7 @@
 - [Principal Resolution](#principal-resolution)
 - [Permissions Management](#permissions-management)
 - [Media Upload](#media-upload)
+- [Project Image Attachments](#project-image-attachments)
 - [Repository Check](#repository-check)
 - [Static File Serving](#static-file-serving)
 - [Access Check](#access-check)
@@ -35,7 +36,7 @@ No JWT required.
 | `POST` | `/v1/register`       | Register a new user                         | `201` (empty body)                 |
 | `POST` | `/v1/login`          | Login (returns JWT + sets cookie)           | `200 { "token": "..." }`           |
 | `POST` | `/v1/logout`         | Logout                                      | `204`                              |
-| `GET`  | `/v1/static/{*path}` | Serve processed images (avatars/wallpapers) | Raw WebP bytes                     |
+| `GET`  | `/v1/static/{*path}` | Serve processed images (avatars/wallpapers) | Streamed WebP bytes (`304` w/ ETag) |
 | `GET`  | `/health`            | Health check                                | `200 { "status": "healthy", ... }` |
 
 All routes are nested under `/api` when accessed through the gateway (nginx/ingress):
@@ -155,7 +156,7 @@ POST /v1/principals/resolve
 - Found: `{ type, name, avatar_ulid? }` (name = `personal.name` for users, `name` for all others)
 - Not found / soft-deleted: `{ "error": "not_found" }`
 - Max 500 IDs per request (`400` if exceeded)
-- Per-principal cache: 10-minute TTL, 2048-entry LRU; `?no-cache=true` bypasses
+- Per-principal cache: 10-minute TTL, 2048-entry LRU; `?no-cache=true` bypasses (principal avatar uploads also evict the target principal's cache entry immediately)
 
 ---
 
@@ -178,16 +179,16 @@ POST /v1/global/permissions/{key}/revoke
 
 ## Media Upload
 
-JWT required. Upload avatar or wallpaper for `users` or `groups`.
+JWT required. Upload avatar or wallpaper for `users`, `groups`, `service_accounts`, or `pipeline_accounts`.
 
 ```
-POST /v1/global/users/{user_id}/upload/avatar
-POST /v1/global/users/{user_id}/upload/wallpaper
-POST /v1/global/groups/{group_id}/upload/avatar
-POST /v1/global/groups/{group_id}/upload/wallpaper
+POST /v1/global/users/{user_id}/upload/{avatar|wallpaper}
+POST /v1/global/groups/{group_id}/upload/{avatar|wallpaper}
+POST /v1/global/service_accounts/{sa_id}/upload/{avatar|wallpaper}
+POST /v1/global/pipeline_accounts/{pa_id}/upload/{avatar|wallpaper}
 Content-Type: multipart/form-data
 
-file=<image bytes>  (JPEG / PNG / WebP, max 5 MB)
+file=<image bytes>  (JPEG / PNG / WebP, max 5 MB, max 8192 px/edge & 20 MP)
 ```
 
 **Response** `201 Created`:
@@ -195,24 +196,74 @@ file=<image bytes>  (JPEG / PNG / WebP, max 5 MB)
 { "ulid": "01jz0a9rp700000000000000000" }
 ```
 
-ULID is immediately written to the resource's `avatar_ulid` / `wallpaper_ulid` field. Image processing (crop → resize → WebP) runs async in a background task.
+Conversion runs **inline** under a global `Semaphore(1)` via `libvips` (`cache_set_max(0)`, `concurrency_set(1)`, `Vips::thread_shutdown()` per job). When `201 Created` returns, both lossy WebP derivatives (`_hd.webp` and `_thumb.webp`, EXIF auto-oriented & metadata-stripped) are already stored, `persistent_files` is recorded, `avatar_ulid` / `wallpaper_ulid` is updated, and `principal_info` cache is invalidated.
 
 **Authorization:**
 
-| Kind     | Allowed callers                                                          |
-| -------- | ------------------------------------------------------------------------ |
-| `users`  | Self; `ADM_USER_MANAGER`; `ADM_GODMODE`                                  |
-| `groups` | Caller with `MODIFY` ACL on the group; `ADM_USER_MANAGER`; `ADM_GODMODE` |
+| Kind                | Allowed callers                                                             |
+| ------------------- | --------------------------------------------------------------------------- |
+| `users`             | Self; `ADM_USER_MANAGER`; `ADM_GODMODE`                                     |
+| `groups`            | Caller with `MODIFY` ACL on the group; `ADM_USER_MANAGER`; `ADM_GODMODE`    |
+| `service_accounts`  | Self; caller with `MODIFY` ACL on the SA; `ADM_USER_MANAGER`; `ADM_GODMODE` |
+| `pipeline_accounts` | Self; caller with `MODIFY` ACL on the PA; `ADM_USER_MANAGER`; `ADM_GODMODE` |
 
-Unauthorized → `404` (to avoid leaking entity existence).
+Unauthorized → `404` (to avoid leaking entity existence). Invalid format, corrupt headers, or dimensions > 8192 px / 20 MP → `400`.
 
-**Background processing steps:**
-1. Center-crop (1:1 avatar, 21:9 wallpaper)
-2. Resize + encode two WebP variants (HD + thumbnail)
-3. Store in `user_avatars/` or `user_wallpapers/`
-4. Write `persistent_files` record; delete raw upload
+---
 
-Only one conversion runs at a time (global `Semaphore(1)`).
+## Project Image Attachments
+
+JWT (Bearer header or `token` cookie) required. Upload, list, stream, and delete ACL-gated WebP image attachments scoped to a project (for tickets, wikis, markdown embeds, etc.).
+
+| Method   | Path                                 | Description                                       | Success             |
+| -------- | ------------------------------------ | ------------------------------------------------- | ------------------- |
+| `POST`   | `/v1/projects/{project}/images`      | Upload image (`multipart/form-data`, `file` field) | `201` metadata JSON |
+| `GET`    | `/v1/projects/{project}/images`      | List project images (`?limit=`, `?cursor=`)       | `200`               |
+| `GET`    | `/v1/projects/{project}/images/{id}` | Stream WebP derivative (`?size=...`, `ETag`/`304`) | `200` / `304`       |
+| `DELETE` | `/v1/projects/{project}/images/{id}` | Delete all 4 WebP derivatives + metadata record   | `204`               |
+
+**Derivative sizes (`?size=` on `GET /v1/projects/{project}/images/{id}`):**
+- `small` *(default)* — longest edge ≤ 400 px (`_small.webp`, downscale only)
+- `preview` — width ≤ 800 px (`_preview.webp`, downscale only)
+- `large` (aliases: `hd`, `scaled`) — longest edge ≤ 2048 px (`_scaled.webp`, downscale only)
+- `thumb` — exact 256 × 256 px center-cropped square (`_thumb.webp`)
+- Unknown `size` value → `400 Bad Request`
+
+**Upload response** `201 Created`:
+```json
+{
+  "id": "01jz0a9rp700000000000000000",
+  "ulid": "01jz0a9rp700000000000000000",
+  "category": "project_images",
+  "relation_type": "project",
+  "owner": "u_alice",
+  "project": "api-v2",
+  "original_filename": "architecture.png",
+  "width": 1640,
+  "height": 932,
+  "format": "webp",
+  "sizes": ["large", "preview", "small", "thumb"],
+  "total_size_bytes": 94312,
+  "uri": {
+    "hd": "01jz0a9rp700000000000000000_scaled.webp",
+    "thumb": "01jz0a9rp700000000000000000_thumb.webp",
+    "preview": "01jz0a9rp700000000000000000_preview.webp",
+    "small": "01jz0a9rp700000000000000000_small.webp"
+  },
+  "url": "/api/v1/projects/api-v2/images/01jz0a9rp700000000000000000",
+  "created_at": "2026-11-28T01:30:00Z"
+}
+```
+
+**Caching & Conditional GET:**
+- `GET /v1/projects/{project}/images/{id}` returns `Content-Type: image/webp`, `Cache-Control: private, max-age=86400`, `Vary: Authorization, Cookie`, and a strong `ETag` (`"{id}_{variant}.webp"`).
+- Sending `If-None-Match` (strong or weak `W/`) after ACL + metadata verification returns `304 Not Modified` with zero object-store I/O.
+
+**Authorization** (checked against parent project ACL entries scoped to `"images"`, `"*"`, or unscoped; `ADM_GODMODE` bypasses; denials return `404`):
+- `POST` upload: `CREATE` or `MODIFY`
+- `GET` list: `LIST`
+- `GET` serve: `FETCH`
+- `DELETE`: `MODIFY`
 
 ---
 
@@ -251,19 +302,19 @@ Bounded by a 30s timeout per probe.
 No auth required.
 
 ```
-GET /v1/static/user_avatars/{ulid}_hd.webp
-GET /v1/static/user_avatars/{ulid}_thumb.webp
-GET /v1/static/user_wallpapers/{ulid}_hd.webp
-GET /v1/static/user_wallpapers/{ulid}_thumb.webp
-GET /v1/static/group_avatars/{ulid}_hd.webp
-GET /v1/static/group_avatars/{ulid}_thumb.webp
-GET /v1/static/group_wallpapers/{ulid}_hd.webp
-GET /v1/static/group_wallpapers/{ulid}_thumb.webp
+GET /v1/static/user_avatars/{ulid}_{hd|thumb}.webp
+GET /v1/static/user_wallpapers/{ulid}_{hd|thumb}.webp
+GET /v1/static/group_avatars/{ulid}_{hd|thumb}.webp
+GET /v1/static/group_wallpapers/{ulid}_{hd|thumb}.webp
+GET /v1/static/service_account_avatars/{ulid}_{hd|thumb}.webp
+GET /v1/static/service_account_wallpapers/{ulid}_{hd|thumb}.webp
+GET /v1/static/pipeline_account_avatars/{ulid}_{hd|thumb}.webp
+GET /v1/static/pipeline_account_wallpapers/{ulid}_{hd|thumb}.webp
 ```
 
-**Response:** Raw WebP bytes with `Content-Type: image/webp`, `Cache-Control: public, max-age=31536000, immutable`.
+**Response:** Streamed WebP bytes (`Body::from_stream`) with `Content-Type: image/webp`, `Content-Length`, strong `ETag`, and `Cache-Control: public, max-age=31536000, immutable`. Conditional `GET` with matching `If-None-Match` returns `304 Not Modified` immediately without touching object storage.
 
-Allowed directory prefixes: `user_avatars/`, `user_wallpapers/`, `group_avatars/`, `group_wallpapers/` only. Path traversal (`..`) rejected. Returns `404` if object store not configured.
+Allowed directory prefixes: `user_avatars/`, `user_wallpapers/`, `group_avatars/`, `group_wallpapers/`, `service_account_avatars/`, `service_account_wallpapers/`, `pipeline_account_avatars/`, `pipeline_account_wallpapers/`. Non-`.webp` paths, nested paths, and path traversal (`..`) return `404`. Returns `404` if object store not configured.
 
 ---
 
@@ -726,24 +777,24 @@ JWT middleware applied to all `/v1/*` routes.
 
 ### Vertex collections
 
-| Collection           | Prefix   | Notes                     |
-| -------------------- | -------- | ------------------------- |
-| `users`              | `u_`     | No ACL                    |
-| `groups`             | `g_`     |                           |
-| `service_accounts`   | `sa_`    |                           |
-| `pipeline_accounts`  | `pa_`    |                           |
-| `projects`           | *(none)* |                           |
-| `repo_credentials`   | `rc_`    |                           |
-| `crds`               | *(none)* | No ACL                    |
-| `ticketgroups`       | `tg_`    | Project-scoped            |
-| `tickets`            | *(none)* | Project-scoped, group ACL |
-| `secrets`            | *(none)* | Project-scoped, encrypted credential |
-| `permissions`        | *(none)* | Super-permissions store   |
-| `resource_history`   |          | Immutable snapshots       |
-| `resource_events`    |          | Per-resource events       |
-| `system_events`      |          | Server lifecycle events   |
-| `unprocessed_images` |          | Temporary, pre-processing |
-| `persistent_files`   |          | Processed image metadata  |
+| Collection           | Prefix   | Notes                                              |
+| -------------------- | -------- | -------------------------------------------------- |
+| `users`              | `u_`     | No ACL                                             |
+| `groups`             | `g_`     |                                                    |
+| `service_accounts`   | `sa_`    |                                                    |
+| `pipeline_accounts`  | `pa_`    |                                                    |
+| `projects`           | *(none)* |                                                    |
+| `repo_credentials`   | `rc_`    |                                                    |
+| `crds`               | *(none)* | No ACL                                             |
+| `ticketgroups`       | `tg_`    | Project-scoped                                     |
+| `tickets`            | *(none)* | Project-scoped, group ACL                          |
+| `secrets`            | *(none)* | Project-scoped, encrypted credential               |
+| `permissions`        | *(none)* | Super-permissions store                            |
+| `resource_history`   |          | Immutable snapshots                                |
+| `resource_events`    |          | Per-resource events                                |
+| `system_events`      |          | Server lifecycle events                            |
+| `unprocessed_images` |          | Legacy (inline conversion replaced raw staging)    |
+| `persistent_files`   |          | Processed WebP metadata (principals + projects)    |
 
 ### Edge collections
 
