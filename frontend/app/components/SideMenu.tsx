@@ -49,7 +49,6 @@ const authenticatedSections: Array<{ title: string; items: NavItem[] }> = [
       { icon: Users, label: "Groups", href: "/groups", kind: "link" },
       { icon: UserCog, label: "Users", href: "/users", kind: "link" },
       { icon: Ticket, label: "Tickets", kind: "button" },
-      { icon: GitBranch, label: "Pipelines", kind: "button" },
     ],
   },
   {
@@ -153,6 +152,7 @@ function NavLink({
 
 export function SideMenu({ isOpen, isDesktop, onClose, topOffset, isAuthenticated }: SideMenuProps) {
   const location = useLocation();
+  const projectPath = location.pathname.match(/^\/p\/[^/]+/)?.[0];
   const navSections = isAuthenticated ? authenticatedSections : guestSections;
 
   return (
@@ -199,6 +199,11 @@ export function SideMenu({ isOpen, isDesktop, onClose, topOffset, isAuthenticate
                 {section.title}
               </div>
               <div className="space-y-0.5">
+                {projectPath && section.title === "Resources" && (
+                  <NavLink icon={GitBranch} label="Pipelines" href={`${projectPath}/pipelines`}
+                    active={location.pathname === `${projectPath}/pipelines` || location.pathname.startsWith(`${projectPath}/pipelines/`)}
+                    onNavigate={() => { if (!isDesktop) onClose(); }} />
+                )}
                 {section.items.map((item) =>
                   item.kind === "link" ? (
                     <NavLink

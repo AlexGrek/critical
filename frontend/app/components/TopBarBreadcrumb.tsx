@@ -83,7 +83,7 @@ function useProjectList(enabled: boolean) {
 function BreadcrumbSlash() {
   return (
     <span
-      className="mx-0.5 select-none text-[0.65rem] opacity-30"
+      className="mx-0.5 shrink-0 select-none text-[0.65rem] opacity-30"
       style={{ fontFamily: "'Space Grotesk', sans-serif" }}
       aria-hidden="true"
     >
@@ -171,9 +171,9 @@ export function TopBarBreadcrumb({ compact }: TopBarBreadcrumbProps) {
   const handleProjectSelect = useCallback(
     (id: string) => {
       setPopoverOpen(false);
-      // Navigate to same sub-path in the new project
-      const sub = subSegments.length > 0 ? `/${subSegments.join("/")}` : "";
-      navigate(`/p/${id}${sub}`);
+      // Pipeline and run IDs belong to the previous project.
+      const segments = subSegments[0] === "pipelines" ? ["pipelines"] : subSegments;
+      navigate(["/p", id, ...segments].join("/"));
     },
     [navigate, subSegments]
   );
@@ -254,15 +254,16 @@ export function TopBarBreadcrumb({ compact }: TopBarBreadcrumbProps) {
       {subSegments.map((seg, i) => {
         const label = SEGMENT_LABELS[seg] ?? seg;
         // Build the link path up to this segment
-        const linkPath = `/p/${projectId}/${subSegments.slice(0, i + 1).join("/")}`;
+        const isRunHistory = subSegments[0] === "pipelines" && seg === "runs" && i === 1 && subSegments.length === 3;
+        const linkPath = `/p/${projectId}/${isRunHistory ? "pipelines" : subSegments.slice(0, i + 1).join("/")}`;
 
         return (
-          <span key={seg} className="flex items-center min-w-0">
+          <span key={i} className="flex items-center min-w-0">
             <BreadcrumbSlash />
             <Link
               to={linkPath}
               className={cn(
-                "px-1 py-0.5 rounded-(--radius-component)",
+                "min-w-0 truncate px-1 py-0.5 rounded-(--radius-component)",
                 "transition-colors",
                 "hover:bg-(--color-topbar-item-hover)",
                 "tracking-wide",

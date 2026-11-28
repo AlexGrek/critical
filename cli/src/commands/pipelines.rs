@@ -120,6 +120,11 @@ async fn stream(project: &str, run_id: &str, follow: bool) -> Result<PipelineRun
                     std::io::stdout().flush().ok();
                     offsets.insert(key, chunk.next_offset);
                     if chunk.done {
+                        if !call.status.is_terminal() {
+                            // The log is complete but this run snapshot predates the call's
+                            // final status; report the outcome on the next poll.
+                            break;
+                        }
                         finished.insert(key, true);
                         let outcome = match (&call.error, call.exit_code) {
                             (Some(error), _) => error.clone(),

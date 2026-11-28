@@ -2,6 +2,7 @@ import type { Route } from "./+types/projects";
 import { useLoaderData, useRevalidator, Link } from "react-router";
 import {
   Button,
+  buttonVariants,
   Input,
   Textarea,
   Card,
@@ -572,7 +573,7 @@ export default function ProjectPage() {
                   value={service}
                   data-testid={`project-tab-${service}`}
                 >
-                  {service === "tasks" ? "Tickets" : service === "secrets" ? "Secrets" : service}
+                  {service === "tasks" ? "Tickets" : service === "pipelines" ? "Pipelines" : service === "secrets" ? "Secrets" : service}
                 </Tabs.Trigger>
               ))}
             </Tabs.List>
@@ -1186,6 +1187,12 @@ export default function ProjectPage() {
                     </div>
                   </CardHeader>
                 </Card>
+              ) : service === "pipelines" ? (
+                <Card><CardHeader><CardTitle>Pipelines</CardTitle>
+                  <CardDescription>Manage pipeline definitions and follow project runs.</CardDescription>
+                </CardHeader><CardContent>
+                  <Link to={`/p/${encodeURIComponent(project.id)}/pipelines`} className={buttonVariants({ size: "sm" })} data-testid="open-project-pipelines">Open pipelines</Link>
+                </CardContent></Card>
               ) : service === "secrets" ? (
                 <ProjectSecrets key={project.id} projectId={project.id} />
               ) : (
@@ -1193,7 +1200,7 @@ export default function ProjectPage() {
                   <div className="flex flex-col items-center gap-4 px-8">
                     <H1 className="capitalize">{service}</H1>
                     <Paragraph className="text-center max-w-prose text-gray-600 dark:text-gray-400">
-                      {service === "pipelines" ? "CI/CD pipeline management coming soon" : "Content coming soon"}
+                      Content coming soon
                     </Paragraph>
                   </div>
                 </Card>

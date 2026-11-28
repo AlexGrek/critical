@@ -425,7 +425,9 @@ impl PipelineEngine {
             let outcome = match result {
                 Ok(Ok(_)) => Ok(()),
                 Ok(Err(_)) if ctx.run.canceled() => Err((RunStatus::Canceled, "canceled".to_string())),
-                Ok(Err(JavaScriptError::Execution(message))) => Err((RunStatus::Failed, message)),
+                Ok(Err(JavaScriptError::Execution(message))) => {
+                    Err((RunStatus::Failed, super::script_error(script, &message)))
+                }
                 Ok(Err(e)) => Err((RunStatus::Failed, e.to_string())),
                 Err(e) => Err((RunStatus::Failed, format!("step crashed: {e}"))),
             };

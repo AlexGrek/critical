@@ -41,10 +41,46 @@ impl Default for PipelineSettings {
     }
 }
 
+const SCRIPT_PREFIX_TAIL: &str = "\n;\n";
+
 /// The source evaluated for one step: prelude, the user's script, then the step call.
 pub fn step_source(script: &str, step: &str) -> String {
     let name = serde_json::to_string(step).expect("strings serialize");
-    format!("{PRELUDE}\n;\n{script}\n;\n__crit_run_step({name});\n")
+    format!("{PRELUDE}{SCRIPT_PREFIX_TAIL}{script}\n;\n__crit_run_step({name});\n")
+}
+
+/// Rewrite an uncaught error from [`step_source`] in terms of the user's script.
+///
+/// Boa reports positions as `(unknown at :LINE:COL)` in the combined source. Positions
+/// inside the script become `(line L, col C)`; stack frames in the prelude or the step
+/// trailer are dropped, since they only show Critical's own wrapper code.
+pub fn script_error(script: &str, message: &str) -> String {
+    let first = PRELUDE.matches('\n').count() + SCRIPT_PREFIX_TAIL.matches('\n').count() + 1;
+    let last = first + script.matches('\n').count();
+    let map = |line: usize| (first..=last).contains(&line).then(|| line - first + 1);
+
+    let mut out: Vec<String> = Vec::new();
+    for (i, text) in message.lines().enumerate() {
+        let Some((head, line, col)) = split_position(text) else {
+            out.push(text.to_string());
+            continue;
+        };
+        let is_frame = i > 0 && head.trim_start().starts_with("at ");
+        match map(line) {
+            Some(line) => out.push(format!("{head} (line {line}, col {col})")),
+            None if is_frame => {}
+            None => out.push(head.to_string()),
+        }
+    }
+    out.join("\n")
+}
+
+/// Split `text (unknown at :L:C)` into `(text, L, C)`.
+fn split_position(text: &str) -> Option<(&str, usize, usize)> {
+    let rest = text.strip_suffix(')')?;
+    let start = rest.rfind(" (unknown at :")?;
+    let (line, col) = rest[start + " (unknown at :".len()..].split_once(':')?;
+    Some((&text[..start], line.parse().ok()?, col.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -120,6 +156,19 @@ mod tests {
         assert_eq!(calls[0]["function"], "run");
         assert_eq!(calls[1]["cap"], "shell.bash");
         assert_eq!(calls[1]["command"], "make VERSION=1.2.3");
+    }
+
+    #[test]
+    fn errors_report_script_lines_without_prelude_frames() {
+        let script = "function helper() {\n  run(\"exit:3\")\n}\nfunction s() {\n  helper()\n}\n";
+        let (result, _) = run_step(script, "s");
+        let Err(JavaScriptError::Execution(raw)) = result else { panic!("{result:?}") };
+        let message = script_error(script, &raw);
+        assert!(message.starts_with("Error: run(\"exit:3\") failed: exit code 3"), "{message}");
+        assert!(message.contains("at helper (line 2, col"), "{message}");
+        assert!(message.contains("at s (line 5, col"), "{message}");
+        assert!(!message.contains("unknown at"), "{message}");
+        assert!(!message.contains("<main>"), "{message}");
     }
 
     #[test]
