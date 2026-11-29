@@ -210,6 +210,22 @@ enum SecretsAction {
     Describe { id: String },
     /// Delete a secret
     Delete { id: String },
+    /// Decrypt a secret and print its values
+    ///
+    /// Requires permission to read secrets and to start pipeline runs in the project.
+    /// YAML output can be edited and passed back to `cr1t apply`.
+    Reveal {
+        id: String,
+        #[arg(short = 'o', long, default_value = "yaml")]
+        output: OutputFormat,
+        /// Print one bare value (the only one, or the one chosen with --field)
+        #[arg(long)]
+        raw: bool,
+        /// Print one bare value: a source field (value, login, password, a map key…)
+        /// or a variable name such as REGISTRY_PASSWORD
+        #[arg(short = 'f', long)]
+        field: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -531,6 +547,9 @@ async fn main() {
             }
             SecretsAction::Describe { id } => {
                 commands::gitops::describe_scoped_impl(&project, "secrets", &id).await
+            }
+            SecretsAction::Reveal { id, output, raw, field } => {
+                commands::secrets::reveal(&project, &id, output, raw, field.as_deref()).await
             }
             SecretsAction::Delete { id } => match context::require_current() {
                 Ok(ctx) => {

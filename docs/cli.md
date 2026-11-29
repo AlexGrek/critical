@@ -140,7 +140,7 @@ name: Design
 
 ### Project secrets
 
-Use the project flag to read metadata or delete a secret.
+Use the project flag to read metadata, reveal values, or delete a secret.
 
 ```bash
 cr1t secrets -p myproject list
@@ -148,6 +148,18 @@ cr1t secrets -p myproject get deploy-token -o json
 cr1t secrets -p myproject describe deploy-token
 cr1t secrets -p myproject delete deploy-token
 ```
+
+`reveal` decrypts a secret. It needs read access to secrets and permission to start pipeline runs in the project, because every run already receives every secret.
+
+```bash
+cr1t secrets -p myproject reveal deploy-token                 # YAML, ready for `cr1t apply`
+cr1t secrets -p myproject reveal deploy-token -o table        # VARIABLE / VALUE pairs
+cr1t secrets -p myproject reveal deploy-token --raw           # the bare value, byte-exact when piped
+cr1t secrets -p myproject reveal registry --field password    # one value: a source field, map key or variable name
+cr1t secrets -p myproject reveal deploy-token > s.yaml && $EDITOR s.yaml && cr1t apply -f s.yaml
+```
+
+`--raw` fails on secrets with several values (maps, login and password) and lists the fields to pick from.
 
 Create or replace a credential with `cr1t apply` using YAML on stdin or a file. Pass the complete `credential` on each write. For inline credentials, keep the YAML containing values out of source control.
 

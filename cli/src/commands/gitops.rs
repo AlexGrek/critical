@@ -120,7 +120,7 @@ fn extract_row(kind: &str, item: &Value) -> Vec<String> {
 
 // ─── ASCII table renderer ─────────────────────────────────────────────────────
 
-fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+pub(crate) fn print_table(headers: &[&str], rows: &[Vec<String>]) {
     let mut widths: Vec<usize> = headers.iter().map(|h| h.len()).collect();
     for row in rows {
         for (i, cell) in row.iter().enumerate() {

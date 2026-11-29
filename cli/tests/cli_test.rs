@@ -1192,6 +1192,56 @@ fn test_project_secret_cli_lifecycle() {
         .stdout(predicate::str::contains("DEPLOY_TOKEN"))
         .stdout(predicate::str::contains("dummy-cli-secret").not());
 
+    // Reveal: YAML that `apply` accepts, a bare value for scripts, and a variable table.
+    let revealed = cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "deploy-token"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("kind: secret"))
+        .stdout(predicate::str::contains("value: dummy-cli-secret"))
+        .get_output()
+        .stdout
+        .clone();
+    cr1t_cmd(&home)
+        .arg("apply")
+        .write_stdin(revealed)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("secret/deploy-token applied"));
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "deploy-token", "--raw"])
+        .assert()
+        .success()
+        .stdout(predicate::eq("dummy-cli-secret"));
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "deploy-token", "-o", "table"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_match(r"DEPLOY_TOKEN\s+dummy-cli-secret").unwrap());
+
+    let login = format!(
+        "kind: secret\nproject: {project}\nid: registry\ncredential:\n  name: REGISTRY\n  type: login_password\n  login: ci-bot\n  password: dummy-cli-password\n"
+    );
+    cr1t_cmd(&home).arg("apply").write_stdin(login).assert().success();
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "registry", "--field", "REGISTRY_PASSWORD"])
+        .assert()
+        .success()
+        .stdout(predicate::eq("dummy-cli-password"));
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "registry", "--raw"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--field (login, password)"));
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "reveal", "missing"])
+        .assert()
+        .failure();
+    cr1t_cmd(&home)
+        .args(["secrets", "-p", &project, "delete", "registry"])
+        .assert()
+        .success();
+
     cr1t_cmd(&home)
         .args(["secrets", "-p", &project, "delete", "deploy-token"])
         .assert()

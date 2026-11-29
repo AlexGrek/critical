@@ -493,6 +493,12 @@ pub async fn start_pipeline_run(
     .await
 }
 
+/// Decrypt one project secret: `{ id, hash_code, credential }`.
+pub async fn reveal_secret(base_url: &str, token: &str, project: &str, id: &str) -> Result<Value> {
+    let url = project_url(base_url, project, &format!("secrets/{id}/reveal"));
+    post_authenticated(&url, token, serde_json::json!({})).await
+}
+
 pub async fn cancel_pipeline_run(
     base_url: &str,
     token: &str,
