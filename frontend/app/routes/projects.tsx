@@ -2,7 +2,6 @@ import type { Route } from "./+types/projects";
 import { useLoaderData, useRevalidator, Link } from "react-router";
 import {
   Button,
-  buttonVariants,
   Input,
   Textarea,
   Card,
@@ -41,6 +40,7 @@ import { useState, useMemo, useCallback, useRef } from "react";
 import { resolvePrincipalsClient } from "~/lib/principals";
 import type { PrincipalMap } from "~/lib/principals";
 import { ProjectSecrets } from "~/components/ProjectSecrets";
+import { PipelinesDashboard } from "~/components/PipelinesDashboard";
 
 // ---------------------------------------------------------------------------
 // API types
@@ -1188,11 +1188,7 @@ export default function ProjectPage() {
                   </CardHeader>
                 </Card>
               ) : service === "pipelines" ? (
-                <Card><CardHeader><CardTitle>Pipelines</CardTitle>
-                  <CardDescription>Manage pipeline definitions and follow project runs.</CardDescription>
-                </CardHeader><CardContent>
-                  <Link to={`/p/${encodeURIComponent(project.id)}/pipelines`} className={buttonVariants({ size: "sm" })} data-testid="open-project-pipelines">Open pipelines</Link>
-                </CardContent></Card>
+                <PipelinesDashboard key={project.id} projectId={project.id} embedded />
               ) : service === "secrets" ? (
                 <ProjectSecrets key={project.id} projectId={project.id} />
               ) : (

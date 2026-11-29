@@ -39,6 +39,18 @@ impl ProjectSecretController {
     pub fn new(key: Option<Arc<LessSafeKey>>) -> Self {
         Self { key }
     }
+
+    /// Decrypt the credential of a stored `secrets` document.
+    pub fn reveal(&self, doc: &Value) -> Result<AgentCredential, AppError> {
+        let key = self.key.as_deref().ok_or_else(|| {
+            AppError::Internal(anyhow::anyhow!(
+                "PROJECT_SECRETS_KEY is required to read project secrets"
+            ))
+        })?;
+        let doc_key = doc["_key"].as_str().unwrap_or_default();
+        let envelope = doc["credential_v1"].as_str().unwrap_or_default();
+        open(key, doc_key, envelope).map_err(AppError::Internal)
+    }
 }
 
 fn env_name(name: &str) -> bool {

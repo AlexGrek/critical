@@ -139,6 +139,17 @@ pub fn create_app(shared_state: Arc<AppState>) -> IntoMakeService<Router> {
                     get(api::v1::upload::serve_project_image)
                         .delete(api::v1::upload::delete_project_image),
                 )
+                // Active and recent pipeline runs with duration estimates (static segment,
+                // like `images`).
+                .route(
+                    "/projects/{project}/pipeline_activity",
+                    get(api::v1::pipelines::activity),
+                )
+                // Decrypt one project secret (static segment, like `images`).
+                .route(
+                    "/projects/{project}/secrets/{id}/reveal",
+                    post(api::v1::secrets::reveal),
+                )
                 // Pipeline actions. `{kind}` must be `pipelines` / `pipeline_runs`;
                 // these paths are one segment longer than the scoped gitops routes.
                 .route(

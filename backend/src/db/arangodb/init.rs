@@ -339,6 +339,8 @@ pub async fn ensure_indexes(
     }
     // Startup recovery finds runs left queued or running.
     create_persistent_index(base_url, db_name, user, password, "pipeline_runs", &["status"]).await?;
+    // Activity: a project's runs of one pipeline, newest first.
+    create_persistent_index(base_url, db_name, user, password, "pipeline_runs", &["project", "pipeline"]).await?;
 
     // Project image attachments stored in persistent_files: filter on (project, category).
     create_persistent_index(

@@ -127,7 +127,9 @@ Every credential accepts `as` (`env` by default, or `file`) and `mask` (`true` b
 | `agent_file` | `path` on the agent |
 | `agent_cmd` | `command` on the agent, optional integer `timeout_secs` (Agent V2 defaults to 30 seconds and clamps to 1–300 seconds) |
 
-The API returns `id`, `project`, `name`, `type`, `as`, `mask`, `state`, and `hash_code`. Credential source fields are encrypted and write-only. Replace the entire `credential` and optionally send the last `hash_code` to detect a conflicting change with `409`.
+The API returns `id`, `project`, `name`, `type`, `as`, `mask`, `state`, and `hash_code`. Credential source fields are encrypted at rest and left out of CRUD responses. Replace the entire `credential` and optionally send the last `hash_code` to detect a conflicting change with `409`.
+
+`POST /v1/projects/{project}/secrets/{id}/reveal` decrypts one secret and returns `{ "id", "hash_code", "credential" }`, where `credential` has the same shape as on create. It requires `READ` on the `secrets` scope **and** `CREATE` on the `pipelines` scope: anyone who can start a run can already read every secret from inside a step, so revealing grants nothing new. Godmode bypasses the check, denials return `404`, and every reveal is logged as a `revealed` entity event.
 
 Unscoped project ACLs and grants scoped to `*` or `secrets` apply. `READ` grants list and fetch, `CREATE` grants creation, and `MODIFY` grants replacement and deletion. Godmode bypasses the ACL. Every project secret is passed to every pipeline shell call as an OffloadMQ credential.
 
@@ -151,8 +153,29 @@ Inline scripts must parse and define valid pipelines (`400` otherwise, ≤ 128 K
 | `POST /v1/projects/{project}/pipelines/{id}/runs` `{"entry": "SHIP", "branch"?: "main"}` | `CREATE` | `202` run document (`status: "queued"`) |
 | `POST /v1/projects/{project}/pipeline_runs/{id}/cancel` | `MODIFY` | `202` run document; `409` if already finished |
 | `GET /v1/projects/{project}/pipeline_runs/{id}/logs/{step}/{call}?offset=N` | `READ` | `200 {"log", "next_offset", "done"}` (≤ 256 KiB per response, byte offsets) |
+| `GET /v1/projects/{project}/pipeline_activity?pipeline=&limit=` | `READ` | `200` activity (below) |
 
 `entry` is a pipeline name or a single step name; unknown entries, unreadable repo sources and script errors return `400`. Runs return `503` when OffloadMQ is not configured. Run document shape: [`DATABASE.md`](../DATABASE.md#pipeline_runs-vertex-project-scoped). Unscoped project ACLs and grants scoped to `*` or `pipelines` apply; denials are `404`.
+
+`pipeline_activity` feeds the pipelines dashboard. It returns queued and running runs, the newest runs, and duration estimates. Use `pipeline` to limit it to one pipeline. `limit` sets how many recent runs are returned (default 25, max 100). Runs come without script, source, commits or shell calls.
+
+```jsonc
+{
+  "active": [RunSummary],               // queued + running, oldest first
+  "recent": [RunSummary],               // newest first
+  "pipelines": {
+    "ci": {
+      "last": [{"id", "entry", "status", "created_at", "started_at"?, "finished_at"?}],  // ≤ 10, newest first
+      "entries": {"CI": {"ms": 84000, "samples": 7}},   // median run time of ≤ 10 successful runs per entry
+      "steps": {"test": {"ms": 12000, "samples": 12}},  // median of ≤ 20 successful steps per name, across entries
+      "success_rate": 0.86                              // share of finished runs in `last`; omitted if none finished
+    }
+  }
+}
+// RunSummary = run brief fields + "steps": [{"name", "status", "started_at"?, "finished_at"?, "error"?}]
+```
+
+Statistics come from the project's newest 200 runs (or the pipeline's, with `pipeline`). Step times include the wait for an OffloadMQ agent. The frontend uses them to estimate progress: finished steps count at their real duration, the running step at `max(elapsed, estimate)`, and queued steps at their estimate.
 
 ## Principal Resolution
 

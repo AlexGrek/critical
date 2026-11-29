@@ -568,6 +568,50 @@ html.lime {
   --color-nav-item-active-text: #365314;
 }
 
+/* Progress bars (ProgressBar.tsx): indeterminate sweep and the shimmer on live fills. */
+.progress-sweep {
+  animation: progressSweep 1.5s ease-in-out infinite;
+}
+.progress-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
+  transform: translateX(-100%);
+  animation: progressShimmer 1.8s ease-in-out infinite;
+}
+.progress-overrun {
+  animation: progressPulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes progressSweep {
+  from {
+    transform: translateX(-120%);
+  }
+  to {
+    transform: translateX(360%);
+  }
+}
+@keyframes progressShimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes progressPulse {
+  to {
+    opacity: 0.6;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .progress-sweep {
+    animation: none;
+    transform: translateX(100%);
+  }
+  .progress-shimmer::after,
+  .progress-overrun {
+    animation: none;
+  }
+}
+
 /* Keyframe animations */
 @keyframes fadeIn {
   from {

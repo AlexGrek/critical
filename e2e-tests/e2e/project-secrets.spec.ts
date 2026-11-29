@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { loginAsRoot } from "./helpers/auth";
 
-test("enable project secrets, create, replace and delete a credential", async ({ page }) => {
+test("enable project secrets, create, view, edit and delete a credential", async ({ page }) => {
   await loginAsRoot(page);
   const id = `e2e_secrets_${Math.random().toString(36).slice(2, 10)}`;
   const project = `/api/v1/global/projects/${id}`;
@@ -30,13 +30,27 @@ test("enable project secrets, create, replace and delete a credential", async ({
     const row = page.getByTestId("project-secret-deploy-token");
     await expect(row).toBeVisible();
     await expect(row).toContainText("Value");
-    await row.getByRole("button", { name: "Replace secret" }).click();
-    await expect(form.getByRole("textbox", { name: "Value", exact: true })).toHaveValue("");
+    await expect(row).toContainText("$DEPLOY_TOKEN");
+
+    await page.getByTestId("reveal-secret-deploy-token").click();
+    await expect(page.getByTestId("secret-value-deploy-token-value")).toHaveText("dummy-e2e-token");
+    await page.getByTestId("reveal-secret-deploy-token").click();
+    await expect(page.getByTestId("secret-values-deploy-token")).toHaveCount(0);
+
+    await page.getByTestId("edit-secret-deploy-token").click();
+    await expect(form.getByRole("textbox", { name: "Value", exact: true })).toHaveValue("dummy-e2e-token");
+    await form.getByRole("textbox", { name: "Value", exact: true }).fill("rotated-e2e-token");
+    await form.getByRole("button", { name: "Save secret" }).click();
+    await page.getByTestId("reveal-secret-deploy-token").click();
+    await expect(page.getByTestId("secret-value-deploy-token-value")).toHaveText("rotated-e2e-token");
+
+    await page.getByTestId("edit-secret-deploy-token").click();
     await form.getByRole("combobox", { name: "Type", exact: true }).selectOption("agent_file", { timeout: 5000 });
     await form.getByLabel("Path on the agent").fill("~/dummy-secret");
     await form.getByRole("combobox", { name: "Deliver as" }).selectOption("file", { timeout: 5000 });
     await form.getByRole("button", { name: "Save secret" }).click();
     await expect(row).toContainText("Agent file");
+    await expect(page.getByTestId("secret-values-deploy-token")).toHaveCount(0);
 
     await row.getByRole("button", { name: "Delete secret" }).click();
     await form.getByRole("button", { name: "Delete secret" }).click();

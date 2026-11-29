@@ -128,3 +128,44 @@ def test_replace_conflict_delete_and_validation(secret_projects):
     assert requests.get(target, headers=root).status_code == 404
     assert requests.put(target, headers=root, json=new).status_code == 404
     assert all(secret["id"] != "rotate" for secret in requests.get(base, headers=root).json()["items"])
+
+
+def test_reveal_requires_pipeline_runner_access(secret_projects):
+    root, member, _, (read_only, _, _) = secret_projects
+    member_id = next(
+        entry["principals"][0]
+        for entry in requests.get(url_project(read_only), headers=root).json()["acl"]["list"]
+    )
+    runner = f"secrets_{uuid4().hex[:10]}"
+    response = requests.post(f"{URL_GLOBAL}/projects", headers=root, json={
+        "id": runner,
+        "name": "Project secrets reveal test",
+        "acl": {"list": [
+            {"scope": "secrets", "permissions": 7, "principals": [member_id]},
+            {"scope": "pipelines", "permissions": 15, "principals": [member_id]},
+        ]},
+    })
+    assert response.status_code == 201, response.text
+    try:
+        credential = {"name": "DEPLOY", "type": "login_password", "as": "env", "mask": True,
+                      "login": "dummy-login", "password": "dummy-secret\nline"}
+        for project in (runner, read_only):
+            created = requests.post(url_scoped(project, "secrets"), headers=root,
+                                    json={"id": "deploy", "credential": credential})
+            assert created.status_code == 201, created.text
+
+        revealed = requests.post(f"{url_scoped(runner, 'secrets', 'deploy')}/reveal", headers=member)
+        assert revealed.status_code == 200, revealed.text
+        stored = requests.get(url_scoped(runner, "secrets", "deploy"), headers=member).json()
+        assert revealed.json() == {"id": "deploy", "hash_code": stored["hash_code"], "credential": credential}
+
+        # Readers who cannot start pipeline runs cannot reveal values.
+        assert requests.get(url_scoped(read_only, "secrets", "deploy"), headers=member).status_code == 200
+        assert requests.post(f"{url_scoped(read_only, 'secrets', 'deploy')}/reveal", headers=member).status_code == 404
+        assert requests.post(f"{url_scoped(read_only, 'secrets', 'deploy')}/reveal", headers=root).status_code == 200
+        assert requests.post(f"{url_scoped(runner, 'secrets', 'missing')}/reveal", headers=root).status_code == 404
+        assert requests.post(f"{url_scoped(runner, 'secrets', 'deploy')}/reveal").status_code == 401
+    finally:
+        for project in (runner, read_only):
+            requests.delete(url_scoped(project, "secrets", "deploy"), headers=root)
+        requests.delete(url_project(runner), headers=root)

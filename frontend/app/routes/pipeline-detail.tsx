@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Form, Link, redirect, useFetcher, useNavigation, useRevalidator } from "react-router";
+import { Activity, ArrowLeft, History, Play } from "lucide-react";
 import {
   Button,
   Card,
@@ -8,20 +9,30 @@ import {
   CardTitle,
   CodeBlock,
   H1,
+  H3,
   Input,
   Modal,
   Paragraph,
+  RunHistoryBars,
   Select,
+  StageStrip,
 } from "~/components";
 import { PipelineEditor } from "~/components/PipelineEditor";
+import { ActiveRunCard, RunsTable } from "~/components/PipelineRuns";
+import { principalIdsOf } from "~/components/PipelinesDashboard";
 import {
   pipelinePaths,
   pipelinePermissions,
   pipelineRequest,
+  useNow,
+  usePipelineActivity,
   type Entries,
   type Pipeline,
   type RunBrief,
+  type RunSummary,
 } from "~/lib/pipelines";
+import { usePrincipals } from "~/lib/usePrincipals";
+import { formatDuration } from "~/lib/utils";
 import type { Route } from "./+types/pipeline-detail";
 
 export { PipelinePageError as ErrorBoundary } from "~/components/PipelinePageError";
@@ -76,6 +87,15 @@ export default function PipelineDetail({ loaderData }: Route.ComponentProps) {
   );
 }
 
+function Stat({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Card className="grid min-w-0 content-start gap-2 p-4">
+      <span className="text-xs font-semibold tracking-wider text-gray-500 uppercase dark:text-gray-400">{label}</span>
+      {children}
+    </Card>
+  );
+}
+
 function Definition({
   pipeline,
   permissions,
@@ -86,34 +106,102 @@ function Definition({
 }: Route.ComponentProps["loaderData"]) {
   const [dialog, setDialog] = useState<"edit" | "delete" | null>(null);
   const [draftBranch, setDraftBranch] = useState(branch);
+  const [entry, setEntry] = useState("");
   const run = useFetcher<typeof clientAction>();
   const remove = useFetcher<typeof clientAction>();
   const navigation = useNavigation();
   const revalidator = useRevalidator();
   const entries = discovery.entries;
   const source = pipeline.source;
+
+  const activity = usePipelineActivity(project, { pipeline: pipeline.id, limit: 25 });
+  const active = activity.data?.active ?? [];
+  const recent = activity.data?.recent ?? [];
+  const allStats = activity.data?.pipelines ?? {};
+  const stats = allStats[pipeline.id];
+  const now = useNow(active.length > 0);
+  const principalIds = useMemo(() => principalIdsOf([...active, ...recent]), [activity.data]);
+  const principals = usePrincipals(principalIds);
+  const { api } = pipelinePaths(project);
+  const cancel = async (target: RunSummary) => {
+    await pipelineRequest(`${api}/pipeline_runs/${encodeURIComponent(target.id)}/cancel`, { method: "POST" });
+    activity.refresh();
+  };
+
+  const options = entries ? [...Object.keys(entries.pipelines), ...entries.steps] : [];
+  const current = options.includes(entry) ? entry : (options[0] ?? "");
+  const previewSteps = entries ? (entries.pipelines[current] ?? (current ? [current] : [])) : [];
+  const preview = previewSteps.map((name) => ({ name, status: "queued" as const }));
+  const previewProgress = previewSteps.map((name) => ({
+    elapsedMs: null,
+    estimateMs: stats?.steps[name]?.ms ?? null,
+    fill: 0,
+    overrun: false,
+  }));
+  const entryEstimates = Object.entries(stats?.entries ?? {});
+
   return (
-    <div className="mx-auto grid min-w-0 grid-cols-1 w-full max-w-6xl gap-5 px-3 py-6 sm:px-6">
-      <Link to={page} data-testid="all-pipelines" className="underline">
+    <div className="mx-auto grid min-w-0 grid-cols-1 w-full max-w-6xl gap-6 px-3 py-6 sm:px-6">
+      <Link
+        to={page}
+        data-testid="all-pipelines"
+        className="inline-flex w-fit items-center gap-1 text-sm text-gray-500 hover:text-gray-900 dark:text-gray-400 dark:hover:text-gray-100"
+      >
+        <ArrowLeft className="size-4" />
         All pipelines
       </Link>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 break-words">
+        <div className="grid min-w-0 gap-1 break-words">
           <H1>{pipeline.name}</H1>
-          <Paragraph variant="muted">{pipeline.id}</Paragraph>
+          <Paragraph variant="muted" size="sm">
+            <span className="font-mono">{pipeline.id}</span> ·{" "}
+            {source.type === "inline" ? "inline JavaScript" : `${source.repository || "first repository"}:${source.path}`}
+          </Paragraph>
           {pipeline.description && <Paragraph>{pipeline.description}</Paragraph>}
         </div>
         {permissions.modify && (
           <div className="flex gap-2">
-            <Button variant="secondary" data-testid="pipeline-edit" onClick={() => setDialog("edit")}>
+            <Button variant="secondary" size="sm" data-testid="pipeline-edit" onClick={() => setDialog("edit")}>
               Edit
             </Button>
-            <Button variant="ghost" data-testid="pipeline-delete" onClick={() => setDialog("delete")}>
+            <Button variant="ghost" size="sm" data-testid="pipeline-delete" onClick={() => setDialog("delete")}>
               Delete
             </Button>
           </div>
         )}
       </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Stat label="Recent runs">
+          {stats?.last.length ? (
+            <RunHistoryBars runs={stats.last} page={page} now={now} />
+          ) : (
+            <span className="text-sm text-gray-400 dark:text-gray-500">Never run</span>
+          )}
+        </Stat>
+        <Stat label="Success rate">
+          <span className="font-mono text-2xl font-semibold tabular-nums text-gray-900 dark:text-gray-100">
+            {stats?.success_rate != null ? `${Math.round(stats.success_rate * 100)}%` : "—"}
+          </span>
+        </Stat>
+        <Stat label="Typical duration">
+          {entryEstimates.length ? (
+            <ul className="grid gap-0.5 text-sm">
+              {entryEstimates.map(([name, estimate]) => (
+                <li key={name} className="flex justify-between gap-3">
+                  <span className="truncate text-gray-700 dark:text-gray-300">{name}</span>
+                  <span className="font-mono tabular-nums text-gray-900 dark:text-gray-100">
+                    ~{formatDuration(estimate.ms)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="text-sm text-gray-400 dark:text-gray-500">No successful runs yet</span>
+          )}
+        </Stat>
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>{permissions.create ? "Run an entry" : "Entries"}</CardTitle>
@@ -121,7 +209,7 @@ function Definition({
         <CardContent>
           <div className="grid gap-4">
             <Form method="get" className="flex flex-wrap items-end gap-2">
-              <label>
+              <label className="grid gap-1 text-sm">
                 Run branch
                 <Input
                   name="branch"
@@ -145,49 +233,58 @@ function Definition({
               </div>
             )}
             {entries?.commit && (
-              <Paragraph size="sm">
-                {entries.commit.repository} · {entries.commit.branch} @ {entries.commit.sha.slice(0, 12)}
+              <Paragraph size="sm" variant="muted">
+                {entries.commit.repository} · {entries.commit.branch} @{" "}
+                <span className="font-mono">{entries.commit.sha.slice(0, 12)}</span>
               </Paragraph>
             )}
             {entries && (
-              <run.Form method="post" className="flex flex-wrap items-end gap-2">
+              <run.Form method="post" className="grid gap-4">
                 <input type="hidden" name="branch" value={branch} />
-                <label>
-                  Entry
-                  <Select
-                    data-testid="pipeline-entry"
-                    name="entry"
-                    disabled={navigation.state !== "idle" || draftBranch.trim() !== branch}
-                    required
-                  >
-                    <optgroup label="Pipelines">
-                      {Object.entries(entries.pipelines).map(([entry, steps]) => (
-                        <option key={entry} value={entry}>
-                          {entry} · {steps.join(" → ")}
-                        </option>
-                      ))}
-                    </optgroup>
-                    <optgroup label="Individual steps">
-                      {entries.steps.map((step) => (
-                        <option key={step} value={step}>
-                          {step}
-                        </option>
-                      ))}
-                    </optgroup>
-                  </Select>
-                </label>
-                {permissions.create && (
-                  <Button
-                    data-testid="pipeline-start"
-                    disabled={
-                      !entries.steps.length ||
-                      draftBranch.trim() !== branch ||
-                      run.state !== "idle" ||
-                      navigation.state !== "idle"
-                    }
-                  >
-                    Start run
-                  </Button>
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="grid gap-1 text-sm">
+                    Entry
+                    <Select
+                      data-testid="pipeline-entry"
+                      name="entry"
+                      value={current}
+                      onChange={(e) => setEntry(e.target.value)}
+                      disabled={navigation.state !== "idle" || draftBranch.trim() !== branch}
+                      required
+                    >
+                      <optgroup label="Pipelines">
+                        {Object.entries(entries.pipelines).map(([name, steps]) => (
+                          <option key={name} value={name}>
+                            {name} · {steps.join(" → ")}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Individual steps">
+                        {entries.steps.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </Select>
+                  </label>
+                  {permissions.create && (
+                    <Button
+                      data-testid="pipeline-start"
+                      disabled={
+                        !entries.steps.length ||
+                        draftBranch.trim() !== branch ||
+                        run.state !== "idle" ||
+                        navigation.state !== "idle"
+                      }
+                    >
+                      <Play className="size-4" />
+                      Start run
+                    </Button>
+                  )}
+                </div>
+                {preview.length > 0 && (
+                  <StageStrip steps={preview} progress={previewProgress} data-testid="entry-preview" />
                 )}
               </run.Form>
             )}
@@ -199,6 +296,51 @@ function Definition({
           </div>
         </CardContent>
       </Card>
+
+      {active.length > 0 && (
+        <section className="grid gap-3" data-testid="running-now">
+          <div className="flex items-center gap-2">
+            <Activity className="size-4 text-primary-500" />
+            <H3>Running now</H3>
+          </div>
+          {active.map((r) => (
+            <ActiveRunCard
+              key={r.id}
+              run={r}
+              stats={stats}
+              page={page}
+              now={now}
+              principals={principals}
+              onCancel={permissions.modify ? cancel : undefined}
+            />
+          ))}
+        </section>
+      )}
+
+      <section className="grid gap-3">
+        <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+          <History className="size-4" />
+          <H3 className="text-gray-900 dark:text-gray-100">Runs</H3>
+        </div>
+        {activity.error && (
+          <div role="alert">
+            <Paragraph size="sm" variant="danger">{activity.error}</Paragraph>
+          </div>
+        )}
+        <Card className="overflow-hidden">
+          <RunsTable
+            runs={recent}
+            stats={allStats}
+            page={page}
+            now={now}
+            principals={principals}
+            showPipeline={false}
+            emptyText={activity.data ? "This pipeline has not run yet." : "Loading runs…"}
+            data-testid="pipeline-runs"
+          />
+        </Card>
+      </section>
+
       <Card>
         <CardHeader>
           <CardTitle>{source.type === "inline" ? "Inline JavaScript" : "Repository source"}</CardTitle>

@@ -7,6 +7,7 @@ pub mod pipelines;
 pub mod principals;
 pub mod repo_check;
 pub mod scoped_gitops;
+pub mod secrets;
 pub mod static_files;
 pub mod upload;
 pub mod ws;

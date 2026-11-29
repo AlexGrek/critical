@@ -370,7 +370,7 @@ Brief (list) fields: `id`, `project`, `name`, `description`, `labels`, `source` 
 
 ### `pipeline_runs` (vertex, project-scoped)
 
-One execution of a pipeline entry. Created by `POST /v1/projects/{project}/pipelines/{id}/runs` and updated only by the engine; gitops writes are rejected. Persistent indexes on `[project, deletion]` and `[status]` (startup recovery). Shape: `crit_shared::pipeline_models::PipelineRun`.
+One execution of a pipeline entry. Created by `POST /v1/projects/{project}/pipelines/{id}/runs` and updated only by the engine; gitops writes are rejected. Persistent indexes on `[project, deletion]`, `[status]` (startup recovery and active runs) and `[project, pipeline]` (`pipeline_activity`). Shape: `crit_shared::pipeline_models::PipelineRun`.
 
 | Field | Type | Notes |
 |-------|------|-------|

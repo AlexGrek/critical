@@ -351,6 +351,58 @@ def test_missing_credential_fails_the_step(env):
     assert not fake_tasks(m)
 
 
+def activity(env, headers=None, **params) -> requests.Response:
+    return requests.get(
+        url_scoped(env["project"], "pipeline_activity"), headers=headers or env["reader"]["headers"], params=params,
+    )
+
+
+def test_activity_lists_active_and_recent_runs_with_estimates(env):
+    m = marker()
+    pid = create_pipeline(env, f"""
+        function slow() {{ run("echo {m}\\nsleep 2") }}
+        function quick() {{ run("echo {m}-quick") }}
+        function broken() {{ run("exit 1") }}
+        P = [slow, quick];
+    """)
+    first = start(env, pid, "P").json()["id"]
+    wait_run(env, first, until=lambda r: r["status"] == "running")
+    body = activity(env, pipeline=pid).json()
+    (active,) = body["active"]
+    assert active["id"] == first and active["status"] == "running"
+    assert [s["name"] for s in active["steps"]] == ["slow", "quick"]
+    assert all("calls" not in s for s in active["steps"])
+    assert "script" not in active and "source" not in active
+
+    assert wait_run(env, first)["status"] == "succeeded"
+    second = start(env, pid, "P").json()["id"]
+    assert wait_run(env, second)["status"] == "succeeded"
+    failed = start(env, pid, "broken").json()["id"]
+    assert wait_run(env, failed)["status"] == "failed"
+
+    body = activity(env, pipeline=pid).json()
+    assert body["active"] == []
+    assert [r["id"] for r in body["recent"]] == [failed, second, first]
+    assert [r["id"] for r in activity(env, pipeline=pid, limit=1).json()["recent"]] == [failed]
+
+    stats = body["pipelines"][pid]
+    assert [r["id"] for r in stats["last"]] == [failed, second, first]
+    assert stats["entries"]["P"]["samples"] == 2 and stats["entries"]["P"]["ms"] >= 2000
+    assert "broken" not in stats["entries"], "failed runs are not estimates"
+    assert stats["steps"]["slow"]["samples"] == 2 and stats["steps"]["slow"]["ms"] >= 2000
+    assert stats["steps"]["quick"]["samples"] == 2
+    assert abs(stats["success_rate"] - 2 / 3) < 1e-9
+
+    # Without a filter the project's other pipelines are included too.
+    assert pid in activity(env).json()["pipelines"]
+
+
+def test_activity_acl(env):
+    assert activity(env, headers=env["outsider"]["headers"]).status_code == 404
+    assert activity(env, headers=env["reader"]["headers"]).status_code == 200
+    assert activity(env, headers=env["root"]).status_code == 200
+
+
 def test_cancel_stops_the_running_call(env):
     m = marker()
     pid = create_pipeline(env, f"""

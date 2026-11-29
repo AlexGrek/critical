@@ -14,7 +14,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::Value;
 
-use crit_shared::pipeline_models::{PipelineEntries, PipelineRun, RunLogChunk, RunStatus};
+use crit_shared::pipeline_models::{PipelineActivity, PipelineEntries, PipelineRun, RunLogChunk, RunStatus, RunSummary};
 use crit_shared::util_models::Permissions;
 
 use crate::{
@@ -28,6 +28,17 @@ use super::scoped_gitops::{resolve_auth, validate_project};
 
 /// Largest log slice returned per request.
 const MAX_LOG_CHUNK: usize = 256 * 1024;
+
+/// Newest runs read for `pipeline_activity` estimates and history.
+const ACTIVITY_WINDOW: u32 = 200;
+const ACTIVITY_DEFAULT_LIMIT: usize = 25;
+const ACTIVITY_MAX_LIMIT: usize = 100;
+
+#[derive(Deserialize)]
+pub struct ActivityQuery {
+    pub pipeline: Option<String>,
+    pub limit: Option<usize>,
+}
 
 #[derive(Deserialize)]
 pub struct EntriesQuery {
@@ -190,4 +201,37 @@ pub async fn get_log(
         next_offset: end,
         done: done && end == log.len(),
     }))
+}
+
+fn summaries(docs: Vec<Value>) -> Result<Vec<RunSummary>, AppError> {
+    docs.into_iter()
+        .map(|doc| {
+            serde_json::from_value(doc).map_err(|e| AppError::Internal(anyhow::anyhow!("unreadable pipeline run: {e}")))
+        })
+        .collect()
+}
+
+/// GET /v1/projects/{project}/pipeline_activity?pipeline=&limit=
+pub async fn activity(
+    AuthenticatedUser(user_id): AuthenticatedUser,
+    Path(project_id): Path<String>,
+    Query(query): Query<ActivityQuery>,
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<PipelineActivity>, AppError> {
+    let project = validate_project(&state, &project_id).await?;
+    let ctrl = state.controller.for_kind("pipeline_runs");
+    let (principals, super_bypass) = resolve_auth(&state, &user_id, ctrl.super_permission()).await?;
+    // Runs have no ACL of their own, so an empty document checks the project ACL.
+    if !super_bypass
+        && !ctrl.check_hybrid_acl(&Value::Null, &principals, Permissions::READ, parse_acl(&project).ok().as_ref())
+    {
+        return Err(AppError::not_found(format!("projects/{project_id}")));
+    }
+    let pipeline = query.pipeline.as_deref().filter(|p| !p.is_empty());
+    let limit = query.limit.unwrap_or(ACTIVITY_DEFAULT_LIMIT).min(ACTIVITY_MAX_LIMIT);
+    let (window, active) = tokio::try_join!(
+        state.db.pipeline_run_window(&project_id, pipeline, ACTIVITY_WINDOW),
+        state.db.active_pipeline_runs(&project_id, pipeline),
+    )?;
+    Ok(Json(PipelineActivity::build(summaries(window)?, summaries(active)?, limit)))
 }
