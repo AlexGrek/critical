@@ -154,6 +154,8 @@ Key rules:
 
 See [`docs/cli.md`](docs/cli.md) for CLI commands, context management, and gitops workflows.
 
+**After every change to the `cli/` crate (or to `shared/` code it uses), run `task install`.** It builds `cr1t` in release mode and installs it to `~/.local/bin/cr1t`, so the `cr1t` on `PATH` always matches the source. Run it once the CLI tests pass, then check `cr1t --help` shows the change.
+
 ### Integration Tests
 
 - **Always write Python integration tests** for new API endpoints in `backend/itests/tests/`

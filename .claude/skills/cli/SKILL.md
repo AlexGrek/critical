@@ -379,6 +379,7 @@ without infrastructure as part of `cargo test -p crit-cli`.
 - [ ] `unique_user()` used to generate random usernames (avoid test conflicts)
 - [ ] Resources created in tests are cleaned up (delete at end)
 - [ ] `cargo build --bin cr1t` passes with no warnings
+- [ ] `task install` run after the tests pass, so `~/.local/bin/cr1t` matches the source
 - [ ] New API calls in `api.rs` follow `fetch_authenticated` / `post_authenticated` pattern
 - [ ] Commands read context via `context::require_current()`, never hardcode URLs
 - [ ] Output: results → stdout, status/errors → stderr
